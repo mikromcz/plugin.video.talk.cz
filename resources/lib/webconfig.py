@@ -6,6 +6,7 @@ import json
 import requests
 import threading
 import xbmc
+import xbmcgui
 from urllib.parse import urlparse
 from .auth import LOGIN_CHECK_MARKER, LOGIN_CHECK_URL
 from .constants import _ADDON
@@ -63,6 +64,26 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
 
         self.send_error(404)
 
+    def _read_cookie(self):
+        """
+        Read the 'cookie' field from a JSON request body.
+
+        Returns the stripped cookie string, or None after sending a 400.
+        Stripping matters: values copied from DevTools often carry a trailing
+        space or newline, which the server would treat as a different session.
+        """
+        try:
+            content_length = int(self.headers.get('Content-Length', 0))
+            data = json.loads(self.rfile.read(content_length))
+            cookie = data['cookie']
+            if not isinstance(cookie, str):
+                raise TypeError('cookie is not a string')
+        except (TypeError, ValueError, KeyError) as e:
+            log(f'Invalid {self.path} request: {str(e)}', xbmc.LOGWARNING)
+            self.send_error(400, "Invalid request body or missing 'cookie' field")
+            return None
+        return cookie.strip()
+
     # Handle POST requests
     def do_POST(self):
         parsed_path = urlparse(self.path)
@@ -70,21 +91,11 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
         if parsed_path.path == '/talk/save':
             log('Path matched /talk/save, processing request', xbmc.LOGINFO)
 
-            try:
-                content_length = int(self.headers.get('Content-Length', 0))
-                post_data = self.rfile.read(content_length)
-                data = json.loads(post_data)
-            except (TypeError, ValueError, json.JSONDecodeError) as e:
-                log(f'Invalid /talk/save request: {str(e)}', xbmc.LOGWARNING)
-                self.send_error(400, 'Invalid request body')
+            cookie = self._read_cookie()
+            if cookie is None:
                 return
 
-            if 'cookie' not in data:
-                log('Missing cookie field in /talk/save request', xbmc.LOGWARNING)
-                self.send_error(400, "Missing 'cookie' field")
-                return
-
-            _ADDON.setSetting('session_cookie', data['cookie'])
+            _ADDON.setSetting('session_cookie', cookie)
 
             self._send_json({'status': 'success'})
             return
@@ -92,11 +103,17 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
         elif parsed_path.path == '/talk/test':
             log('Path matched /talk/test, processing request', xbmc.LOGINFO)
 
+            # Test the value from the page, not the saved setting: reading the
+            # setting back is unreliable while Kodi's settings dialog is open,
+            # and this way the test also works before saving
+            session_cookie = self._read_cookie()
+            if session_cookie is None:
+                return
+
             success = False
             message = 'Cookie není platné nebo je expirované'
 
             try:
-                session_cookie = _ADDON.getSetting('session_cookie')
                 with requests.Session() as session:
                     session.cookies.set('PHPSESSID', session_cookie, domain='www.talktv.cz')
                     response = session.get(LOGIN_CHECK_URL, timeout=10)
@@ -120,19 +137,48 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
 _server_shutdown_event = threading.Event()
 _server_instance = None
 
-def start_server():
+# Window(10000) property survives across plugin invocations (each runs in its
+# own Python context), so it is the only way to tell whether another invocation
+# already owns the server. Without it a second invocation would bind the same
+# port again - which SO_REUSEADDR permits on Windows.
+_KODI_WINDOW = xbmcgui.Window(10000)
+_SERVER_PROP = 'plugin.video.talk.cz.webconfig_running'
+
+
+def start_server_thread(force=False):
+    """
+    Start the config server in a background thread.
+
+    Args:
+        force (bool): Skip the enable_config_page check. Used by the "show IP"
+            settings button: while the settings dialog is open, the toggle the
+            user just switched on is not saved yet, so a fresh invocation still
+            reads it as False.
+    """
+    server_thread = threading.Thread(target=start_server, args=(force,))
+    server_thread.daemon = True
+    server_thread.start()
+
+
+def start_server(force=False):
     """
     Start the config server with auto-shutdown after 10 minutes
 
-    If the config page is enabled, start the server at the specified port
-    and automatically shut it down after 10 minutes while disabling the setting
+    If the config page is enabled (or force is set), start the server at the
+    specified port and automatically shut it down after 10 minutes while
+    disabling the setting
     """
     global _server_instance
 
-    if not _ADDON.getSettingBool('enable_config_page'):
+    if not force and not _ADDON.getSettingBool('enable_config_page'):
+        return
+
+    if _KODI_WINDOW.getProperty(_SERVER_PROP) == 'true':
+        log('Config server already running in another invocation', xbmc.LOGDEBUG)
         return
 
     port = int(_ADDON.getSetting('config_port'))
+    _KODI_WINDOW.setProperty(_SERVER_PROP, 'true')
 
     try:
         # Create custom TCPServer class with better socket options
@@ -164,8 +210,9 @@ def start_server():
 
         log(f'Config server started at port {port} (auto-shutdown in 10 minutes)', xbmc.LOGINFO)
 
-        # Serve until shutdown is requested
-        while not _server_shutdown_event.is_set():
+        # Serve until shutdown is requested or Kodi exits
+        monitor = xbmc.Monitor()
+        while not _server_shutdown_event.is_set() and not monitor.abortRequested():
             _server_instance.handle_request()
 
     except Exception as e:
@@ -185,7 +232,6 @@ def _auto_shutdown_server():
         _ADDON.setSettingBool('enable_config_page', False)
 
         # Show notification to user
-        import xbmcgui
         xbmcgui.Dialog().notification(
             'Konfigurační server',
             'Server byl automaticky vypnut po 10 minutách',
@@ -205,6 +251,7 @@ def _cleanup_server():
             _server_instance.server_close()
             _server_instance = None
         _server_shutdown_event.clear()
+        _KODI_WINDOW.clearProperty(_SERVER_PROP)
         log('Config server cleaned up', xbmc.LOGDEBUG)
     except Exception as e:
         log(f'Error cleaning up server: {str(e)}', xbmc.LOGERROR)

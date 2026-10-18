@@ -176,12 +176,9 @@ if __name__ == '__main__':
     # Only import and start web server if enabled
     if _ADDON.getSettingBool('enable_config_page'):
         try:
-            import threading
-            from resources.lib.webconfig import start_server
+            from resources.lib.webconfig import start_server_thread
 
-            server_thread = threading.Thread(target=start_server)
-            server_thread.daemon = True
-            server_thread.start()
+            start_server_thread()
             log("Config web server thread started", xbmc.LOGINFO)
         except Exception as e:
             log(f"Failed to start config web server: {str(e)}", xbmc.LOGERROR)

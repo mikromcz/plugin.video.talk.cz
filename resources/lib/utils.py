@@ -450,7 +450,14 @@ def get_ip():
     try:
         import xbmcgui
         import socket
+        from .webconfig import start_server_thread
         port = int(_ADDON.getSetting('config_port'))
+
+        # This button is only enabled while the toggle is on, so pressing it is
+        # the user's intent to use the page now. Start the server here: the
+        # toggle is not saved until the settings dialog closes, so the startup
+        # check in addon.py still sees it as off for this invocation.
+        start_server_thread(force=True)
 
         # Get all IP addresses
         ips = []
