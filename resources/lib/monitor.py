@@ -81,18 +81,24 @@ class TalkNewsMonitor:
         _KODI_WINDOW.clearProperty(_MONITOR_PROP)
 
     def _check_talknews(self):
-        """Check TALKNEWS page for new items"""
+        """
+        Check TALKNEWS page for new items
+
+        Returns:
+            bool: True if a new item was found (and announced), False if not,
+            None if the check itself failed.
+        """
         try:
             # Get a session (this keeps the cookie alive)
             session = get_session()
             if not session:
                 log("Could not get session for TALKNEWS check", xbmc.LOGWARNING)
-                return
+                return None
 
             response = session.get('https://www.talktv.cz/talknews', timeout=10)
             if response.status_code != 200:
                 log(f"Failed to fetch TALKNEWS page: {response.status_code}", xbmc.LOGWARNING)
-                return
+                return None
 
             log("Successfully fetched TALKNEWS page, session is alive", xbmc.LOGDEBUG)
 
@@ -102,12 +108,12 @@ class TalkNewsMonitor:
             news_items = soup.find_all(['div', 'a'], class_='embed__item')
             if not news_items:
                 log("No TALKNEWS items found", xbmc.LOGDEBUG)
-                return
+                return False
 
             # Re-read the last seen title from settings on every check rather
-            # than holding it for the lifetime of the thread: reset_monitor()
-            # usually runs in a different Python context and can only reach this
-            # thread through the setting.
+            # than holding it for the lifetime of the thread: a manual check
+            # (check_talknews_now) runs in a different Python context and can
+            # only share state with this thread through the setting.
             self.last_seen_title = _ADDON.getSetting('last_talknews_title')
 
             first_item = news_items[0]
@@ -115,7 +121,7 @@ class TalkNewsMonitor:
             parsed = parse_talknews_item(first_item)
             if not parsed:
                 log("No title found in first TALKNEWS item", xbmc.LOGDEBUG)
-                return
+                return False
             tag_text, title_text, meta_text, _link = parsed
 
             # Build full title like in talknews.py with green color formatting
@@ -127,7 +133,7 @@ class TalkNewsMonitor:
                 self.last_seen_title = current_title
                 _ADDON.setSetting('last_talknews_title', current_title)
                 log("Initialized last seen TALKNEWS title", xbmc.LOGINFO)
-                return
+                return False
 
             # Check if this is a new item
             if current_title != self.last_seen_title:
@@ -140,9 +146,13 @@ class TalkNewsMonitor:
 
                 # Show notification
                 self._show_notification(tag_text, title_text, meta_text)
+                return True
+
+            return False
 
         except Exception as e:
             log(f"Error checking TALKNEWS: {str(e)}", xbmc.LOGERROR)
+            return None
 
     def _show_notification(self, show_name, title_text, meta_text=""):
         """Show notification for new TALKNEWS item
@@ -237,21 +247,28 @@ def start_monitor():
         _monitor = TalkNewsMonitor()
         _monitor.start()
 
-def reset_monitor():
+def check_talknews_now():
     """
-    Reset the TALKNEWS monitor by forgetting the last seen item.
+    Run a single TALKNEWS check right away (context menu "Zkontrolovat TalkNews").
 
-    No restart is needed (and none would work): the running thread lives in
-    whichever Python context started it, and re-reads this setting on every
-    check, so clearing it makes the next check re-initialize from scratch.
+    Uses a throwaway TalkNewsMonitor in this Python context; the background
+    thread (if any) is unaffected. Both share the 'last_talknews_title'
+    setting, so an item announced here won't be announced again by the thread.
     """
 
+    monitor = TalkNewsMonitor()
+    # _show_notification() bails out when the monitor isn't running
+    monitor.running = True
     try:
-        _ADDON.setSetting('last_talknews_title', '')
-        log("TALKNEWS monitor reset - cleared last seen title", xbmc.LOGINFO)
+        result = monitor._check_talknews()
+    finally:
+        monitor.running = False
 
-        xbmcgui.Dialog().notification('TALKNEWS Monitor', 'Monitor byl resetován', time=3000)
-
-    except Exception as e:
-        log(f"Error resetting TALKNEWS monitor: {str(e)}", xbmc.LOGERROR)
-        xbmcgui.Dialog().notification('Chyba', 'Chyba při resetování monitoru')
+    icon = _ADDON.getAddonInfo('icon')
+    if result is None:
+        xbmcgui.Dialog().notification('TALKNEWS', 'Kontrola novinek se nezdařila', xbmcgui.NOTIFICATION_ERROR)
+    elif result:
+        # Reload the listing so the new item shows up
+        xbmc.executebuiltin('Container.Refresh')
+    else:
+        xbmcgui.Dialog().notification('TALKNEWS', 'Žádné nové novinky', icon, time=3000)

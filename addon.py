@@ -11,7 +11,7 @@ from resources.lib.search import search, list_search_results
 from resources.lib.talknews import list_talknews, show_article, show_news_info
 from resources.lib.utils import log, get_ip
 from resources.lib.video import play_video, select_quality, skip_yt_part, yt_live, yt_vip_stream, resume_from_web
-from resources.lib.monitor import start_monitor, reset_monitor
+from resources.lib.monitor import start_monitor, check_talknews_now
 
 # Actions that take no parameters. A handful of these are also reachable as
 # 'listing' category_urls from the main menu (see constants.MENU_CATEGORIES),
@@ -23,7 +23,7 @@ _SIMPLE_ACTIONS = {
     'clear_cache': clear_cache,
     'get_ip': get_ip,
     'talknews': list_talknews,
-    'reset_monitor': reset_monitor,
+    'check_talknews': check_talknews_now,
     'vip_stream': yt_vip_stream,
     'top': list_top,
     'continue': list_continue,

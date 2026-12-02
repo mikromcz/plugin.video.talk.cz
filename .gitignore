@@ -8,8 +8,14 @@ __pycache__/
 .idea/
 *.sublime-*
 
-# Claude specific files
-.claude/
+# Claude Code local/private files
+.claude/settings.local.json
+.claude/sessions/
+.claude/todos/
+.claude/scheduled_tasks.*
+.claude/worktrees/
+*.local.json
+*.local.md
 
 # Log files
 *.log

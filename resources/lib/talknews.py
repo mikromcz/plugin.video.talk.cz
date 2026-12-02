@@ -65,6 +65,9 @@ def list_talknews():
         # Find both div and a tags with embed__item class
         news_items = soup.find_all(['div', 'a'], class_='embed__item')
 
+        # Same context menu on every item: force an immediate TALKNEWS check
+        context_menu = [('Zkontrolovat TalkNews', f"RunPlugin({get_url(action='check_talknews')})")]
+
         for item in news_items:
             parsed = parse_talknews_item(item)
             if not parsed:
@@ -82,6 +85,7 @@ def list_talknews():
 
             # Create a list item for the headline
             list_item = xbmcgui.ListItem(label=title)
+            list_item.addContextMenuItems(context_menu)
 
             # Set plot and title
             info_tag = list_item.getVideoInfoTag()
@@ -183,7 +187,7 @@ def show_article(article_url):
 
         # Format title and date
         title = soup.find('h1', class_='post__title')
-        title = title.get_text() if title else "Článek"
+        title = title.get_text() if title else "Novinka"
 
         # Add date to title if exists
         date = soup.find('div', class_='post__date')
@@ -195,7 +199,7 @@ def show_article(article_url):
 
     except Exception as e:
         log(f"Error in show_article: {str(e)}", xbmc.LOGERROR)
-        xbmcgui.Dialog().notification('Chyba', 'Chyba při zobrazení článku')
+        xbmcgui.Dialog().notification('Chyba', 'Chyba při zobrazení novinky')
 
     xbmcplugin.endOfDirectory(_HANDLE, succeeded=False)
 

@@ -129,15 +129,6 @@
                         <dependency type="enable" setting="monitor_talknews">true</dependency>
                     </dependencies>
                 </setting>
-                <setting id="action_reset_monitor" type="action" label="30063" help="30120">
-                    <level>0</level>
-                    <control type="button" format="action">
-                        <data>RunPlugin(plugin://plugin.video.talk.cz/?action=reset_monitor)</data>
-                    </control>
-                    <dependencies>
-                        <dependency type="enable" setting="monitor_talknews">true</dependency>
-                    </dependencies>
-                </setting>
                 <setting id="last_talknews_title" type="string" label="30064">
                     <level>4</level>
                     <constraints>

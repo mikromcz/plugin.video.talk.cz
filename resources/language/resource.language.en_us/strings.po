@@ -136,10 +136,6 @@ msgctxt "#30062"
 msgid "Check interval (hours)"
 msgstr "Interval kontroly (hodiny)"
 
-msgctxt "#30063"
-msgid "[COLOR red]Reset TALKNEWS monitor[/COLOR]"
-msgstr "[COLOR red]Resetovat TALKNEWS monitor[/COLOR]"
-
 msgctxt "#30064"
 msgid "Last seen TALKNEWS"
 msgstr "Poslední viděný TALKNEWS"
@@ -233,16 +229,12 @@ msgid "Some videos start with a YouTube portion. Set the time in minutes to skip
 msgstr "Některá videa začínají YouTube částí. Nastavte čas v minutách, který se má přeskočit při spuštění videa."
 
 msgctxt "#30118"
-msgid "Automatically checks for new TALKNEWS articles in the background and displays notifications. Also keeps your session active."
-msgstr "Automaticky kontroluje nové TALKNEWS články na pozadí a zobrazuje notifikace. Také udržuje vaši session aktivní."
+msgid "Automatically checks for TALKNEWS news in the background and displays notifications. Also keeps your session active."
+msgstr "Automaticky kontroluje novinky v TALKNEWS na pozadí a zobrazuje notifikace. Také udržuje vaši session aktivní."
 
 msgctxt "#30119"
-msgid "How often the addon should check for new TALKNEWS articles. Shorter interval = faster notifications, but more frequent server requests."
-msgstr "Jak často má doplněk kontrolovat nové TALKNEWS články. Kratší interval = rychlejší notifikace, ale častější požadavky na server."
-
-msgctxt "#30120"
-msgid "Resets the TALKNEWS monitor state. Use this if you want to see notifications for all articles again."
-msgstr "Resetuje stav TALKNEWS monitoru. Použijte pokud chcete znovu zobrazit notifikace pro všechny články."
+msgid "How often the addon should check for TALKNEWS news. Shorter interval = faster notifications, but more frequent server requests."
+msgstr "Jak často má doplněk kontrolovat novinky v TALKNEWS. Kratší interval = rychlejší notifikace, ale častější požadavky na server."
 
 msgctxt "#30121"
 msgid "Stores video metadata in cache for faster loading and reduced server load. Recommended to keep enabled."

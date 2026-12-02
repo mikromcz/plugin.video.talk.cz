@@ -62,7 +62,8 @@ Main categories defined in `constants.py`:
   2. `_monitor_lock` threading lock — in-process guard for the same Python context
   3. Save `last_seen_title` to settings *before* showing notification — prevents duplicate dialogs from race between multiple threads detecting the same new item
 - `_KODI_WINDOW.clearProperty(_MONITOR_PROP)` called at the end of `_monitor_loop()` to release the guard on clean exit
-- `last_seen_title` is re-read from settings on *every* check rather than held for the thread's lifetime. `reset_monitor()` runs in a different Python context than the thread it is resetting (`reuselanguageinvoker=false`), so the setting is the only channel that reaches it
+- `last_seen_title` is re-read from settings on *every* check rather than held for the thread's lifetime. the manual check `check_talknews_now()` (TALKNEWS item context menu "Zkontrolovat TalkNews") runs in a different Python context than the background thread (`reuselanguageinvoker=false`), so the setting is the only shared state between them
+- `_check_talknews()` returns `True` (new item announced), `False` (nothing new) or `None` (check failed)
 
 ### Common Module Patterns
 - `_API_HEADERS` constant in `menu.py` for TALK.cz AJAX API requests
