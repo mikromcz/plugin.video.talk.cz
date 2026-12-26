@@ -1,5 +1,5 @@
 # Kodi Media Center language file
-# Addon Name: TALK.cz
+# Addon Name: STANDASHOW
 # Addon id: plugin.video.talk.cz
 msgid ""
 msgstr ""
@@ -45,18 +45,6 @@ msgctxt "#30020"
 msgid "Manual PHPSESSID entry"
 msgstr "Ruční zadání PHPSESSID"
 
-msgctxt "#30021"
-msgid "1. Log in to talktv.cz"
-msgstr "1. Přihlašte se na talktv.cz"
-
-msgctxt "#30022"
-msgid "2. Open DevTools (F12) and find PHPSESSID cookie"
-msgstr "2. Otevřete DevTools (F12) a najděte cookie PHPSESSID"
-
-msgctxt "#30023"
-msgid "3. Copy cookie value here:"
-msgstr "3. Zkopírujte hodnotu cookie sem:"
-
 msgctxt "#30024"
 msgid "Session Cookie"
 msgstr "Session Cookie"
@@ -83,8 +71,8 @@ msgid "MP4"
 msgstr "MP4"
 
 msgctxt "#30034"
-msgid "Preferred quality"
-msgstr "Preferovaná kvalita"
+msgid "Quality"
+msgstr "Kvalita"
 
 msgctxt "#30035"
 msgid "Auto"
@@ -114,31 +102,22 @@ msgctxt "#30041"
 msgid "InputStream Adaptive settings"
 msgstr "Nastavení InputStream Adaptive"
 
-# Playback - YouTube Group
-msgctxt "#30050"
-msgid "YouTube"
-msgstr "YouTube"
-
-msgctxt "#30051"
-msgid "YouTube skip time (minutes)"
-msgstr "Čas přeskočení YouTube části (minuty)"
-
-# Advanced - TALKNEWS Group
+# Advanced - STANDANEWS Group
 msgctxt "#30060"
-msgid "TALKNEWS"
-msgstr "TALKNEWS"
+msgid "STANDANEWS"
+msgstr "STANDANEWS"
 
 msgctxt "#30061"
-msgid "Check TALKNEWS"
-msgstr "Kontrolovat TALKNEWS"
+msgid "Check STANDANEWS"
+msgstr "Kontrolovat STANDANEWS"
 
 msgctxt "#30062"
 msgid "Check interval (hours)"
 msgstr "Interval kontroly (hodiny)"
 
 msgctxt "#30064"
-msgid "Last seen TALKNEWS"
-msgstr "Poslední viděný TALKNEWS"
+msgid "Last seen STANDANEWS"
+msgstr "Poslední viděný STANDANEWS"
 
 msgctxt "#30065"
 msgid "1"
@@ -205,36 +184,32 @@ msgid "Displays the IP address and port where the configuration server is runnin
 msgstr "Zobrazí IP adresu a port, na kterém běží konfigurační server. Otevřete tuto adresu ve vašem prohlížeči."
 
 msgctxt "#30112"
-msgid "Enter the PHPSESSID cookie from your logged-in session on talk.cz:[CR]1. Log in to talktv.cz in your browser[CR]2. Open DevTools (F12) → Application/Storage → Cookies tab[CR]3. Find the PHPSESSID cookie and copy its value here"
-msgstr "Zadejte PHPSESSID cookie z přihlášené session na talk.cz:[CR]1. Přihlaste se na talktv.cz ve vašem prohlížeči[CR]2. Otevřete DevTools (F12) → záložka Application/Storage → Cookies[CR]3. Najděte cookie PHPSESSID a zkopírujte jeho hodnotu sem"
+msgid "Enter the PHPSESSID cookie from your logged-in session on standashow.cz:[CR]1. Log in to standashow.cz in your browser[CR]2. Open DevTools (F12) → Application/Storage → Cookies tab[CR]3. Find the PHPSESSID cookie and copy its value here"
+msgstr "Zadejte PHPSESSID cookie z přihlášené session na standashow.cz:[CR]1. Přihlaste se na standashow.cz ve vašem prohlížeči[CR]2. Otevřete DevTools (F12) → záložka Application/Storage → Cookies[CR]3. Najděte cookie PHPSESSID a zkopírujte jeho hodnotu sem"
 
 msgctxt "#30113"
-msgid "Verifies whether the entered PHPSESSID cookie is valid and functional for accessing TALK.cz content"
-msgstr "Ověří, zda je zadaná PHPSESSID cookie platná a funkční pro přístup k obsahu TALK.cz"
+msgid "Verifies whether the entered PHPSESSID cookie is valid and functional for accessing STANDASHOW.cz content"
+msgstr "Ověří, zda je zadaná PHPSESSID cookie platná a funkční pro přístup k obsahu STANDASHOW.cz"
 
 msgctxt "#30114"
-msgid "HLS (Adaptive) - automatically adjusts quality based on connection speed (recommended). MP4 - fixed quality, option to select specific resolution."
-msgstr "HLS (Adaptive) - automaticky přizpůsobí kvalitu podle rychlosti připojení (doporučeno). MP4 - fixní kvalita, možnost vybrat konkrétní rozlišení."
+msgid "HLS (Adaptive) - streaming playlist; with quality Auto it adapts to connection speed (recommended). MP4 - a single video file in the chosen quality."
+msgstr "HLS (Adaptive) - streamovaný playlist; s kvalitou Auto se přizpůsobuje rychlosti připojení (doporučeno). MP4 - jeden soubor videa ve zvolené kvalitě."
 
 msgctxt "#30115"
-msgid "Select the preferred resolution for MP4 streams. Only available when MP4 is selected as the preferred stream type."
-msgstr "Vyberte preferované rozlišení pro MP4 streamy. Dostupné pouze při výběru MP4 jako preferovaného typu streamu."
+msgid "Auto picks adaptive HLS, or the best MP4. A fixed quality plays that resolution, or the nearest lower one the video has."
+msgstr "Auto zvolí adaptivní HLS, nebo nejlepší MP4. Pevná kvalita přehraje zvolené rozlišení, případně nejbližší nižší, které video má."
 
 msgctxt "#30116"
 msgid "Opens the InputStream Adaptive addon settings for advanced HLS streaming configuration."
 msgstr "Otevře nastavení doplňku InputStream Adaptive pro pokročilou konfiguraci HLS streamování."
 
-msgctxt "#30117"
-msgid "Some videos start with a YouTube portion. Set the time in minutes to skip when starting the video."
-msgstr "Některá videa začínají YouTube částí. Nastavte čas v minutách, který se má přeskočit při spuštění videa."
-
 msgctxt "#30118"
-msgid "Automatically checks for TALKNEWS news in the background and displays notifications. Also keeps your session active."
-msgstr "Automaticky kontroluje novinky v TALKNEWS na pozadí a zobrazuje notifikace. Také udržuje vaši session aktivní."
+msgid "Automatically checks for STANDANEWS news in the background and displays notifications. Also keeps your session active."
+msgstr "Automaticky kontroluje novinky ve STANDANEWS na pozadí a zobrazuje notifikace. Také udržuje vaši session aktivní."
 
 msgctxt "#30119"
-msgid "How often the addon should check for TALKNEWS news. Shorter interval = faster notifications, but more frequent server requests."
-msgstr "Jak často má doplněk kontrolovat novinky v TALKNEWS. Kratší interval = rychlejší notifikace, ale častější požadavky na server."
+msgid "How often the addon should check for STANDANEWS news. Shorter interval = faster notifications, but more frequent server requests."
+msgstr "Jak často má doplněk kontrolovat novinky ve STANDANEWS. Kratší interval = rychlejší notifikace, ale častější požadavky na server."
 
 msgctxt "#30121"
 msgid "Stores video metadata in cache for faster loading and reduced server load. Recommended to keep enabled."
@@ -256,10 +231,10 @@ msgctxt "#30125"
 msgid "Display"
 msgstr "Zobrazení"
 
-msgctxt "#30126"
-msgid "Show creator's clearlogo"
-msgstr "Zobrazovat clearlogo tvůrce"
+msgctxt "#30128"
+msgid "SHOWSTANDA mode"
+msgstr "SHOWSTANDA mód"
 
-msgctxt "#30127"
-msgid "Shows the creator's clearlogo image (e.g. when video is paused) instead of relying on the title text alone. Disable to show only the title."
-msgstr "Zobrazí clearlogo tvůrce (např. při pozastavení videa) místo spoléhání pouze na text názvu. Vypněte pro zobrazení pouze názvu."
+msgctxt "#30129"
+msgid "Like the setting in the account on standashow.cz: shows SHOWSTANDA instead of STANDASHOW everywhere in the addon."
+msgstr "Jako v nastavení účtu na standashow.cz: místo STANDASHOW se všude v doplňku zobrazí SHOWSTANDA."

@@ -2,10 +2,10 @@ import xbmc
 import xbmcgui
 import xbmcplugin
 from urllib.parse import quote
-from bs4 import BeautifulSoup
-from .auth import require_session
+from .auth import require_session, fetch_page
 from .constants import _HANDLE
-from .menu import add_video_directory_items
+from .menu import add_video_items
+from .scraper import parse_video_cards
 from .utils import log
 
 def search():
@@ -13,70 +13,46 @@ def search():
     Prompts the user to enter a search string and lists the search results
     """
 
-    # Create a dialog for user input
-    keyboard = xbmcgui.Dialog()
-    # Prompt the user to enter a search string
-    search_string = keyboard.input('Hledat', type=xbmcgui.INPUT_ALPHANUM)
+    search_string = xbmcgui.Dialog().input('Hledat', type=xbmcgui.INPUT_ALPHANUM)
 
     if search_string:
         log(f"Searching for: {search_string}", xbmc.LOGINFO)
-        # Construct the search URL with the encoded search string
-        search_url = f'https://www.talktv.cz/hledani?q={quote(search_string)}'
-        # List the search results from the constructed URL
-        list_search_results(search_url)
+        list_search_results(search_string)
     else:
         # User cancelled — return to the previous screen
         xbmcplugin.endOfDirectory(_HANDLE, succeeded=False)
 
-def list_search_results(search_url):
+def list_search_results(query):
     """
-    Lists the search results from the given search URL
+    Lists the search results for a query (standashow.cz/hledani?q=...).
+    The site returns a single page of results, without pagination.
 
     Args:
-        search_url (str): The URL to search for videos
-
-    Example search URL:
-        https://www.talktv.cz/hledani?q=terminator
+        query (str): Text to search for
     """
 
-    # Get a session for making HTTP requests
     session = require_session()
     if not session:
         xbmcplugin.endOfDirectory(_HANDLE, succeeded=False)
         return
 
     try:
-        log(f"Searching with URL: {search_url}", xbmc.LOGINFO)
-        # Make the HTTP GET request
-        response = session.get(search_url, timeout=10)
-        if response.status_code != 200:
-            log(f"Search request failed: {response.status_code}", xbmc.LOGERROR)
+        html = fetch_page(session, f'/hledani?q={quote(query)}')
+        if html is None:
             xbmcplugin.endOfDirectory(_HANDLE, succeeded=False)
             return
 
-        # Parse the HTML response
-        soup = BeautifulSoup(response.text, 'html.parser')
-        # Find the container with search results
-        results_container = soup.find('div', id='mainSearchListContainer')
-        if not results_container:
-            log("No search results container found", xbmc.LOGWARNING)
-            xbmcgui.Dialog().notification('Hledání', 'Žádné výsledky nenalezeny')
-            xbmcplugin.endOfDirectory(_HANDLE, succeeded=False)
-            return
-
-        # Find all video items in the results container
-        video_items = results_container.find_all('a', class_='media')
-        if not video_items:
+        cards = parse_video_cards(html)
+        if not cards:
             log("No search results found", xbmc.LOGINFO)
             xbmcgui.Dialog().notification('Hledání', 'Žádné výsledky nenalezeny')
             xbmcplugin.endOfDirectory(_HANDLE, succeeded=False)
             return
 
-        add_video_directory_items(video_items, session)
+        add_video_items(cards, session)
 
-        # Set the plugin category and content type
-        xbmcplugin.setPluginCategory(_HANDLE, 'Výsledky hledání')
-        xbmcplugin.setContent(_HANDLE, 'videos')
+        xbmcplugin.setPluginCategory(_HANDLE, f'Hledání: {query}')
+        xbmcplugin.setContent(_HANDLE, 'episodes')
         xbmcplugin.endOfDirectory(_HANDLE)
 
     except Exception as e:

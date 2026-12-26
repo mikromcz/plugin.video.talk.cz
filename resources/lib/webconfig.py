@@ -3,12 +3,11 @@ import http.server
 import socket
 import socketserver
 import json
-import requests
 import threading
 import xbmc
 import xbmcgui
 from urllib.parse import urlparse
-from .auth import LOGIN_CHECK_MARKER, LOGIN_CHECK_URL
+from .auth import cookie_is_valid
 from .constants import _ADDON
 from .utils import log
 
@@ -110,19 +109,11 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
             if session_cookie is None:
                 return
 
-            success = False
-            message = 'Cookie není platné nebo je expirované'
-
             try:
-                with requests.Session() as session:
-                    session.cookies.set('PHPSESSID', session_cookie, domain='www.talktv.cz')
-                    response = session.get(LOGIN_CHECK_URL, timeout=10)
-
-                if LOGIN_CHECK_MARKER in response.text:
-                    success = True
-                    message = 'Cookie je platné!'
-
-                self._send_json({'success': success, 'message': message})
+                if cookie_is_valid(session_cookie):
+                    self._send_json({'success': True, 'message': 'Cookie je platné!'})
+                else:
+                    self._send_json({'success': False, 'message': 'Cookie není platné nebo je expirované'})
                 return
 
             except Exception as e:
@@ -132,6 +123,19 @@ class ConfigHandler(http.server.BaseHTTPRequestHandler):
         else:
             log(f'No matching handler for path: {parsed_path}', xbmc.LOGINFO)
             self.send_error(404)
+
+class _ReuseAddrTCPServer(socketserver.TCPServer):
+    """TCPServer that can rebind the port right after the previous run."""
+
+    allow_reuse_address = True  # SO_REUSEADDR
+
+    def server_bind(self):
+        # On Linux, also set SO_REUSEPORT if available
+        try:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        except (OSError, AttributeError):
+            pass  # SO_REUSEPORT not available on all systems
+        super().server_bind()
 
 # Global server control
 _server_shutdown_event = threading.Event()
@@ -181,21 +185,7 @@ def start_server(force=False):
     _KODI_WINDOW.setProperty(_SERVER_PROP, 'true')
 
     try:
-        # Create custom TCPServer class with better socket options
-        class ReuseAddrTCPServer(socketserver.TCPServer):
-            allow_reuse_address = True
-
-            def server_bind(self):
-                # Set SO_REUSEADDR before binding
-                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                # On Linux, also set SO_REUSEPORT if available
-                try:
-                    self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-                except (OSError, AttributeError):
-                    pass  # SO_REUSEPORT not available on all systems
-                super().server_bind()
-
-        _server_instance = ReuseAddrTCPServer(("", port), ConfigHandler)
+        _server_instance = _ReuseAddrTCPServer(("", port), ConfigHandler)
 
         # handle_request() blocks until a request arrives unless a timeout is
         # set, and it never calls service_actions(). Without this the loop below

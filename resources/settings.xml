@@ -67,14 +67,12 @@
                             <option label="30040">5</option>
                         </options>
                     </constraints>
-                    <dependencies>
-                        <dependency type="enable" setting="preferred_stream" operator="is">1</dependency>
-                    </dependencies>
                 </setting>
                 <setting id="action_inputstream_settings" type="action" label="30041" help="30116">
                     <level>0</level>
-                    <control type="button" format="action" close="true">
+                    <control type="button" format="action">
                         <data>Addon.OpenSettings(inputstream.adaptive)</data>
+                        <close>true</close>
                     </control>
                     <dependencies>
                         <dependency type="enable" setting="preferred_stream" operator="is">0</dependency>
@@ -82,30 +80,17 @@
                 </setting>
             </group>
 
-            <group id="group_youtube" label="30050">
-                <setting id="skip_yt_time" type="integer" label="30051" help="30117">
-                    <level>2</level>
-                    <default>22</default>
-                    <control type="slider" format="integer" />
-                    <constraints>
-                        <minimum>15</minimum>
-                        <step>1</step>
-                        <maximum>30</maximum>
-                    </constraints>
-                </setting>
-            </group>
-
             <group id="group_display" label="30125">
-                <setting id="show_clearlogo" type="boolean" label="30126" help="30127">
+                <setting id="showstanda_mode" type="boolean" label="30128" help="30129">
                     <level>0</level>
-                    <default>true</default>
+                    <default>false</default>
                     <control type="toggle" />
                 </setting>
             </group>
         </category>
 
         <category id="category_advanced" label="30002">
-            <group id="group_talknews" label="30060">
+            <group id="group_standanews" label="30060">
                 <setting id="monitor_talknews" type="boolean" label="30061" help="30118">
                     <level>0</level>
                     <default>true</default>
@@ -129,7 +114,7 @@
                         <dependency type="enable" setting="monitor_talknews">true</dependency>
                     </dependencies>
                 </setting>
-                <setting id="last_talknews_title" type="string" label="30064">
+                <setting id="last_standanews_title" type="string" label="30064">
                     <level>4</level>
                     <constraints>
                         <allowempty>true</allowempty>

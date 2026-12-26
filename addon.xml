@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.talk.cz" name="TALK" provider-name="mikrom" version="1.9.0">
+<addon id="plugin.video.talk.cz" name="STANDASHOW" provider-name="mikrom" version="2.0.0">
     <requires>
         <import addon="xbmc.python" version="3.0.0" />
         <import addon="script.module.requests" version="2.22.0" />
@@ -9,12 +9,12 @@
         <provides>video</provides>
     </extension>
     <extension point="xbmc.addon.metadata">
-        <summary lang="cs_CZ">[COLOR limegreen]TALK[/COLOR] | Nejlepší české podcasty</summary>
-        <description lang="cs_CZ">Sledujte [COLOR limegreen]STANDASHOW[/COLOR], [COLOR limegreen]TECH GUYS[/COLOR], [COLOR limegreen]JADRNOU VĚDU[/COLOR], [COLOR limegreen]ZA HRANICÍ[/COLOR], [COLOR limegreen]MOVIE WITCHES[/COLOR], [COLOR limegreen]DESIGN TALK[/COLOR] a další pořady z talk.cz pohodlně v Kodi.
+        <summary lang="cs_CZ">[COLOR limegreen]STANDASHOW[/COLOR] | Nejlepší podcasty na světě. Nebo aspoň v Bruntále</summary>
+        <description lang="cs_CZ">Sledujte [COLOR limegreen]Podcasty[/COLOR], [COLOR limegreen]TECHGUYS[/COLOR], [COLOR limegreen]Rozhovory s odborníky[/COLOR], [COLOR limegreen]3 Borci[/COLOR], [COLOR limegreen]TALK archiv[/COLOR] a další playlisty ze standashow.cz pohodlně v Kodi.
 
-Doplněk vyžaduje aktivní předplatné na TALK.cz.</description>
-        <disclaimer lang="cs_CZ">Neoficiální doplněk bez přímé vazby na TALK TV. Poskytuje přístup k obsahu dostupnému na talktv.cz pro přihlášené uživatele. Veškerý obsah a ochranné známky náleží jejich příslušným vlastníkům.</disclaimer>
-        <website>https://www.talk.cz/</website>
+Doplněk vyžaduje aktivní předplatné na STANDASHOW.cz.</description>
+        <disclaimer lang="cs_CZ">Neoficiální doplněk bez přímé vazby na STANDASHOW. Poskytuje přístup k obsahu dostupnému na standashow.cz pro přihlášené uživatele. Veškerý obsah a ochranné známky náleží jejich příslušným vlastníkům.</disclaimer>
+        <website>https://www.standashow.cz/</website>
         <source>https://github.com/mikromcz/plugin.video.talk.cz</source>
         <platform>all</platform>
         <license>MIT</license>
@@ -29,6 +29,24 @@ Doplněk vyžaduje aktivní předplatné na TALK.cz.</description>
             <screenshot>resources/screenshot-4.png</screenshot>
         </assets>
         <news>[COLOR slategrey]Poznámka: Neumím programovat, a už vůbec ne v Pythonu. Drtivou většinu kódu vygeneroval Claude.AI. A leccos také GitHub Copilot :)[/COLOR]
+2.0.0 (2026-12-26)
+• TALK.cz je teď STANDASHOW.cz - doplněk přepsaný pro nový web
+• Nové menu: STANDANEWS, Nejnovější videa, Standa doporučuje, Playlisty, Hledat, Živě
+• Playlisty se načítají přímo z webu (Podcasty, TECHGUYS, Rozhovory s odborníky, TALK archiv, ...)
+• TALK archiv: původní pořady (Jadrná věda, Za hranicí, Movie Witches, Design Talk) jako podsložky s jejich původními ikonami
+• Přehrávání přes nový přehrávač (HLS i MP4, 240p až 1080p); pevnou kvalitu lze zvolit i pro HLS
+• Přehrávání HLS přečká krátké výpadky serveru s videi: nedostupný úsek se zkusí znovu, případně se vezme z jiné kvality, a nefunkční kvalita se vynechá
+• Pozice přehrávání se dál ukládá na web a lze z ní pokračovat
+• TALKNEWS → STANDANEWS (seznam, notifikace na pozadí, okamžitá kontrola z kontextového menu)
+• STANDANEWS: celý příspěvek i s komentáři (jména autorů zeleně, odpovědi odsazené)
+• STANDASHOW je zeleně v názvech a popisech videí; nový SHOWSTANDA mód v nastavení (jako na webu)
+• Živě: Čumil stream funguje i s novým doplňkem YouTube 8
+• Cookie, které server obnoví, se samo uloží do nastavení
+• Oprava: tlačítko "Nastavení InputStream Adaptive" nastavení skutečně otevře
+• Odstraněno: Populární a Nejlepší videa, Pokračovat v přehrávání, Tvůrci a Přeskočit YouTube část (nový web je nemá)
+• Odstraněno: clearlogo pořadů (přestalo se zobrazovat)
+• Po aktualizaci je potřeba zadat nové PHPSESSID ze standashow.cz
+
 1.9.0 (2026-09-26)
 • Oprava: Kodi si opět pamatuje rozkoukaná videa - zobrazuje se půlměsíc a přehrávání pokračuje od uložené pozice (dříve začínalo vždy od začátku)
 • Oprava: při zastavení videa se na web odešle poslední pozice (dříve se ztratilo až 30 sekund sledování)

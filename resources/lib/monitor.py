@@ -1,15 +1,15 @@
 import threading
 import xbmc
 import xbmcgui
-from bs4 import BeautifulSoup
-from .auth import get_session
+from .auth import get_session, fetch_page
 from .constants import _ADDON
-from .talknews import parse_talknews_item
+from .scraper import parse_news
+from .standanews import format_news_label
 from .utils import log
 
-class TalkNewsMonitor:
+class NewsMonitor:
     """
-    Background monitor for TALKNEWS updates that keeps session alive
+    Background monitor for STANDANEWS updates that keeps session alive
     and notifies user of new content
     """
 
@@ -17,7 +17,6 @@ class TalkNewsMonitor:
         self.running = False
         self.thread = None
         self.kodi_monitor = xbmc.Monitor()
-        self.last_seen_title = None
         self.pending_notifications = []
 
     def _should_stop(self):
@@ -33,7 +32,7 @@ class TalkNewsMonitor:
         self.thread = threading.Thread(target=self._monitor_loop)
         self.thread.daemon = True
         self.thread.start()
-        log("TALKNEWS monitor started", xbmc.LOGINFO)
+        log("STANDANEWS monitor started", xbmc.LOGINFO)
 
     def _monitor_loop(self):
         """Main monitoring loop"""
@@ -41,7 +40,7 @@ class TalkNewsMonitor:
             try:
                 # Check if monitoring is still enabled
                 if not _ADDON.getSettingBool('monitor_talknews'):
-                    log("TALKNEWS monitoring disabled, stopping", xbmc.LOGINFO)
+                    log("STANDANEWS monitoring disabled, stopping", xbmc.LOGINFO)
                     break
 
                 # Get check interval in hours from the 'check_interval' enum
@@ -51,10 +50,10 @@ class TalkNewsMonitor:
                 else:
                     interval_hours = _DEFAULT_INTERVAL_HOURS
 
-                log(f"Checking TALKNEWS (interval: {interval_hours}h)", xbmc.LOGDEBUG)
+                log(f"Checking STANDANEWS (interval: {interval_hours}h)", xbmc.LOGDEBUG)
 
                 # Check for new items
-                self._check_talknews()
+                self._check_news()
 
                 # Check for pending notifications to show
                 self._check_and_show_pending()
@@ -72,7 +71,7 @@ class TalkNewsMonitor:
                     self._check_and_show_pending()
 
             except Exception as e:
-                log(f"Error in TALKNEWS monitor loop: {str(e)}", xbmc.LOGERROR)
+                log(f"Error in STANDANEWS monitor loop: {str(e)}", xbmc.LOGERROR)
                 # Wait a bit before retrying, but respect Kodi shutdown
                 if self.kodi_monitor.waitForAbort(60):
                     break
@@ -80,9 +79,9 @@ class TalkNewsMonitor:
         self.running = False
         _KODI_WINDOW.clearProperty(_MONITOR_PROP)
 
-    def _check_talknews(self):
+    def _check_news(self):
         """
-        Check TALKNEWS page for new items
+        Check the STANDANEWS page for a new post
 
         Returns:
             bool: True if a new item was found (and announced), False if not,
@@ -92,75 +91,61 @@ class TalkNewsMonitor:
             # Get a session (this keeps the cookie alive)
             session = get_session()
             if not session:
-                log("Could not get session for TALKNEWS check", xbmc.LOGWARNING)
+                log("Could not get session for STANDANEWS check", xbmc.LOGWARNING)
                 return None
 
-            response = session.get('https://www.talktv.cz/talknews', timeout=10)
-            if response.status_code != 200:
-                log(f"Failed to fetch TALKNEWS page: {response.status_code}", xbmc.LOGWARNING)
+            html = fetch_page(session, '/standanews')
+            if html is None:
                 return None
 
-            log("Successfully fetched TALKNEWS page, session is alive", xbmc.LOGDEBUG)
+            log("Successfully fetched STANDANEWS page, session is alive", xbmc.LOGDEBUG)
 
-            soup = BeautifulSoup(response.text, 'html.parser')
-
-            # Find the first news item (most recent)
-            news_items = soup.find_all(['div', 'a'], class_='embed__item')
+            # The first item is the most recent one
+            news_items = parse_news(html)
             if not news_items:
-                log("No TALKNEWS items found", xbmc.LOGDEBUG)
+                log("No STANDANEWS items found", xbmc.LOGDEBUG)
                 return False
 
             # Re-read the last seen title from settings on every check rather
             # than holding it for the lifetime of the thread: a manual check
-            # (check_talknews_now) runs in a different Python context and can
+            # (check_news_now) runs in a different Python context and can
             # only share state with this thread through the setting.
-            self.last_seen_title = _ADDON.getSetting('last_talknews_title')
+            last_seen_title = _ADDON.getSetting(_LAST_SEEN_SETTING)
 
-            first_item = news_items[0]
+            first = news_items[0]
+            current_title = format_news_label(first['tag'], first['title'])
+            log(f"Current STANDANEWS title: {current_title[:50]}...", xbmc.LOGDEBUG)
 
-            parsed = parse_talknews_item(first_item)
-            if not parsed:
-                log("No title found in first TALKNEWS item", xbmc.LOGDEBUG)
-                return False
-            tag_text, title_text, meta_text, _link = parsed
-
-            # Build full title like in talknews.py with green color formatting
-            current_title = f"[COLOR limegreen]{tag_text}[/COLOR] • {title_text}" if tag_text else title_text
-            log(f"Current TALKNEWS title: {current_title[:50]}...", xbmc.LOGDEBUG)
-
-            # Initialize last_seen_title if not set yet
-            if not self.last_seen_title:
-                self.last_seen_title = current_title
-                _ADDON.setSetting('last_talknews_title', current_title)
-                log("Initialized last seen TALKNEWS title", xbmc.LOGINFO)
+            # Initialize the last seen title if not set yet
+            if not last_seen_title:
+                _ADDON.setSetting(_LAST_SEEN_SETTING, current_title)
+                log("Initialized last seen STANDANEWS title", xbmc.LOGINFO)
                 return False
 
             # Check if this is a new item
-            if current_title != self.last_seen_title:
-                log(f"New TALKNEWS item detected: {current_title}", xbmc.LOGINFO)
+            if current_title != last_seen_title:
+                log(f"New STANDANEWS item detected: {current_title}", xbmc.LOGINFO)
 
                 # Update last seen title BEFORE showing notification to prevent
                 # duplicate dialogs if multiple monitor instances are running
-                self.last_seen_title = current_title
-                _ADDON.setSetting('last_talknews_title', current_title)
+                _ADDON.setSetting(_LAST_SEEN_SETTING, current_title)
 
-                # Show notification
-                self._show_notification(tag_text, title_text, meta_text)
+                self._show_notification(first['tag'], first['title'], first['text'])
                 return True
 
             return False
 
         except Exception as e:
-            log(f"Error checking TALKNEWS: {str(e)}", xbmc.LOGERROR)
+            log(f"Error checking STANDANEWS: {str(e)}", xbmc.LOGERROR)
             return None
 
     def _show_notification(self, show_name, title_text, meta_text=""):
-        """Show notification for new TALKNEWS item
+        """Show notification for new STANDANEWS item
 
         Args:
-            show_name (str): Show/tag name (e.g. "livestream standashow")
-            title_text (str): Article title (e.g. "Host: Petr Ludwig ...")
-            meta_text (str): Additional meta info (date, etc.)
+            show_name (str): Post tag (e.g. "PŘIPRAVUJEME", "ZPRÁVA")
+            title_text (str): Post title
+            meta_text (str): Post teaser text
         """
         try:
             if self._should_stop():
@@ -176,21 +161,16 @@ class TalkNewsMonitor:
             if player.isPlayingVideo():
                 # Show non-intrusive toast notification during playback
                 icon = _ADDON.getAddonInfo('icon')
-                xbmcgui.Dialog().notification('TALKNEWS', toast_content, icon, time=8000)
+                xbmcgui.Dialog().notification('STANDANEWS', toast_content, icon, time=8000)
 
                 # Store full content for later display when playback stops
-                self._store_pending_notification(ok_content)
+                self.pending_notifications.append(ok_content)
             else:
                 # Show modal dialog when not playing video
-                xbmcgui.Dialog().ok('TALKNEWS', ok_content)
+                xbmcgui.Dialog().ok('STANDANEWS', ok_content)
 
         except Exception as e:
-            log(f"Error showing TALKNEWS notification: {str(e)}", xbmc.LOGERROR)
-
-    def _store_pending_notification(self, content):
-        """Store notification to show later when playback stops"""
-        self.pending_notifications.append(content)
-        log("Stored TALKNEWS notification for later display", xbmc.LOGDEBUG)
+            log(f"Error showing STANDANEWS notification: {str(e)}", xbmc.LOGERROR)
 
     def _check_and_show_pending(self):
         """Check if playback stopped and show any pending notifications"""
@@ -204,15 +184,18 @@ class TalkNewsMonitor:
                 for content in self.pending_notifications:
                     if self._should_stop():
                         break
-                    xbmcgui.Dialog().ok('TALKNEWS', content)
+                    xbmcgui.Dialog().ok('STANDANEWS', content)
 
                 # Clear pending notifications
                 count = len(self.pending_notifications)
                 self.pending_notifications.clear()
-                log(f"Showed {count} pending TALKNEWS notifications", xbmc.LOGINFO)
+                log(f"Showed {count} pending STANDANEWS notifications", xbmc.LOGINFO)
 
         except Exception as e:
-            log(f"Error showing TALKNEWS notification: {str(e)}", xbmc.LOGERROR)
+            log(f"Error showing STANDANEWS notification: {str(e)}", xbmc.LOGERROR)
+
+# Setting holding the label of the newest post already announced
+_LAST_SEEN_SETTING = 'last_standanews_title'
 
 # Check interval in hours per 'check_interval' setting index
 _INTERVAL_OPTIONS = [1, 3, 6, 12, 24, 48]
@@ -229,7 +212,7 @@ _KODI_WINDOW = xbmcgui.Window(10000)
 _MONITOR_PROP = 'plugin.video.talk.cz.monitor_running'
 
 def start_monitor():
-    """Start the TALKNEWS monitor if enabled"""
+    """Start the STANDANEWS monitor if enabled"""
     global _monitor
 
     if not _ADDON.getSettingBool('monitor_talknews'):
@@ -244,31 +227,31 @@ def start_monitor():
             return
 
         _KODI_WINDOW.setProperty(_MONITOR_PROP, 'true')
-        _monitor = TalkNewsMonitor()
+        _monitor = NewsMonitor()
         _monitor.start()
 
-def check_talknews_now():
+def check_news_now():
     """
-    Run a single TALKNEWS check right away (context menu "Zkontrolovat TalkNews").
+    Run a single STANDANEWS check right away (context menu "Zkontrolovat STANDANEWS").
 
-    Uses a throwaway TalkNewsMonitor in this Python context; the background
-    thread (if any) is unaffected. Both share the 'last_talknews_title'
+    Uses a throwaway NewsMonitor in this Python context; the background
+    thread (if any) is unaffected. Both share the last-seen title
     setting, so an item announced here won't be announced again by the thread.
     """
 
-    monitor = TalkNewsMonitor()
+    monitor = NewsMonitor()
     # _show_notification() bails out when the monitor isn't running
     monitor.running = True
     try:
-        result = monitor._check_talknews()
+        result = monitor._check_news()
     finally:
         monitor.running = False
 
     icon = _ADDON.getAddonInfo('icon')
     if result is None:
-        xbmcgui.Dialog().notification('TALKNEWS', 'Kontrola novinek se nezdařila', xbmcgui.NOTIFICATION_ERROR)
+        xbmcgui.Dialog().notification('STANDANEWS', 'Kontrola novinek se nezdařila', xbmcgui.NOTIFICATION_ERROR)
     elif result:
         # Reload the listing so the new item shows up
         xbmc.executebuiltin('Container.Refresh')
     else:
-        xbmcgui.Dialog().notification('TALKNEWS', 'Žádné nové novinky', icon, time=3000)
+        xbmcgui.Dialog().notification('STANDANEWS', 'Žádné nové novinky', icon, time=3000)

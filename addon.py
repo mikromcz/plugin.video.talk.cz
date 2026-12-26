@@ -6,35 +6,31 @@ import xbmcplugin
 from resources.lib.auth import test_session
 from resources.lib.cache import clear_cache
 from resources.lib.constants import _ADDON, _HANDLE
-from resources.lib.menu import list_menu, list_videos, list_popular, list_top, list_continue, list_creators, list_archive
-from resources.lib.search import search, list_search_results
-from resources.lib.talknews import list_talknews, show_article, show_news_info
+from resources.lib.menu import list_menu, list_videos, list_playlists, list_recommended
+from resources.lib.search import search
+from resources.lib.standanews import list_standanews, show_post
 from resources.lib.utils import log, get_ip
-from resources.lib.video import play_video, select_quality, skip_yt_part, yt_live, yt_vip_stream, resume_from_web
-from resources.lib.monitor import start_monitor, check_talknews_now
+from resources.lib.video import play_video, select_quality, yt_live, yt_vip_stream, resume_from_web
+from resources.lib.monitor import start_monitor, check_news_now
 
-# Actions that take no parameters. A handful of these are also reachable as
-# 'listing' category_urls from the main menu (see constants.MENU_CATEGORIES),
-# which is why the listing branch below dispatches through this same table.
+# Actions that take no parameters
 _SIMPLE_ACTIONS = {
-    'creators': list_creators,
-    'archive': list_archive,
+    'playlists': list_playlists,
+    'recommended': list_recommended,
+    'search': search,
+    'standanews': list_standanews,
+    'check_standanews': check_news_now,
+    'live': yt_live,
+    'vip_stream': yt_vip_stream,
     'test_session': test_session,
     'clear_cache': clear_cache,
     'get_ip': get_ip,
-    'talknews': list_talknews,
-    'check_talknews': check_talknews_now,
-    'vip_stream': yt_vip_stream,
-    'top': list_top,
-    'continue': list_continue,
-    'live': yt_live
 }
 
-# Actions that take a single video_url parameter and call func(video_url)
-_VIDEO_URL_ACTIONS = {
+# Actions that take a single video_id parameter and call func(video_id)
+_VIDEO_ACTIONS = {
     'select_quality': select_quality,
-    'skip_yt_part': skip_yt_part,
-    'resume_web': resume_from_web
+    'resume_web': resume_from_web,
 }
 
 def _end_failed_directory():
@@ -57,74 +53,33 @@ def router(paramstring):
     """
 
     try:
-        # Parse the query parameters from the URL
         params = dict(parse_qsl(paramstring[1:]))
         log(f"Router received params: {params}", xbmc.LOGINFO)
 
         if not params:
-            # If no parameters, list the main menu
             list_menu()
             return
 
-        # Get the action from params
         action = params.get('action', '')
 
-        # Simple actions that don't require additional parameters
         if action in _SIMPLE_ACTIONS:
             _SIMPLE_ACTIONS[action]()
             return
 
-        # The only paginated listing
-        if action == 'popular':
-            list_popular(int(params.get('page', 1)))
-            return
-
-        # Handle TALKNEWS article display
-        if action == 'talknews_article':
-            article_url = params.get('article_url')
-            if not article_url:
-                log("Missing article_url parameter", xbmc.LOGERROR)
+        # Paginated video listing ('/videa', '/podcasty', next pages...)
+        if action == 'listing':
+            path = params.get('path', '')
+            if not path.startswith('/'):
+                log(f"Invalid listing path: {path}", xbmc.LOGERROR)
                 _end_failed_directory()
                 return
-            show_article(article_url)
+            list_videos(path, params.get('playlist'), params.get('title'))
             return
 
-        # Handle TALKNEWS info display
-        if action == 'talknews_info':
-            show_news_info(params.get('title', ''), params.get('meta', ''))
-            return
-
-        # Handle search functionality
-        if action == 'search':
-            if 'search_url' in params:
-                list_search_results(params['search_url'])
-            else:
-                search()
-            return
-
-        # Handle video listing
-        if action == 'listing':
-            category_url = params.get('category_url', '')
-            if not category_url:
-                log("Missing category_url parameter", xbmc.LOGERROR)
-                _end_failed_directory()
-            elif category_url.startswith('http'):
-                list_videos(category_url)
-            elif category_url in _SIMPLE_ACTIONS:
-                # Special menu entries (top, continue, live, talknews) that are
-                # listings to the user but have their own dedicated handler
-                _SIMPLE_ACTIONS[category_url]()
-            else:
-                log(f"Invalid category URL: {category_url}", xbmc.LOGERROR)
-                xbmcgui.Dialog().notification('Chyba', f'Neplatné URL kategorie: {category_url}')
-                _end_failed_directory()
-            return
-
-        # Handle video playback
         if action == 'play':
-            video_url = params.get('video_url')
-            if not video_url:
-                log("Missing video_url parameter", xbmc.LOGERROR)
+            video_id = params.get('video_id')
+            if not video_id:
+                log("Missing video_id parameter", xbmc.LOGERROR)
                 xbmcplugin.setResolvedUrl(_HANDLE, False, xbmcgui.ListItem())
                 return
 
@@ -134,24 +89,25 @@ def router(paramstring):
                     start_time = int(start_time)
                 except ValueError:
                     start_time = None
-            play_video(video_url, params.get('quality'), start_time)
+            play_video(video_id, params.get('quality'), start_time)
             return
 
-        # Actions that take a single video_url parameter and call func(video_url)
-        if action in _VIDEO_URL_ACTIONS:
-            video_url = params.get('video_url')
-            if not video_url:
-                log("Missing video_url parameter", xbmc.LOGERROR)
+        if action in _VIDEO_ACTIONS:
+            video_id = params.get('video_id')
+            if not video_id:
+                log("Missing video_id parameter", xbmc.LOGERROR)
                 return
-            _VIDEO_URL_ACTIONS[action](video_url)
+            _VIDEO_ACTIONS[action](video_id)
             return
 
-        # Handle notification (context menu separator trick)
-        if action == 'notification':
-            xbmcgui.Dialog().notification('TALK', 'Já nic, já jen oddělovač', time=2000)
+        if action == 'standanews_post':
+            path = params.get('path', '')
+            if not path.startswith('/standanews/'):
+                log(f"Invalid STANDANEWS path: {path}", xbmc.LOGERROR)
+                return
+            show_post(path, params.get('title', ''), params.get('text', ''))
             return
 
-        # If we get here, the action was not recognized
         log(f"Unrecognized action: {action}", xbmc.LOGERROR)
         _end_failed_directory()
 
@@ -166,11 +122,11 @@ if __name__ == '__main__':
 
     The addon can be started with the following parameters:
     - action: The action to perform
-    - page: The page number to display
-    - category_url: The URL of the category to list
-    - video_url: The URL of the video to play
+    - path: Site path of a video listing ('/videa', '/podcasty?page=2&do=loadMore')
+    - playlist: Playlist slug of a listing ('podcasty')
+    - video_id: Public ID of a video to play ('xFrBWp6BK')
     - quality: The quality of the video to play
-    - search_url: The URL to search
+    - start_time: Position in seconds to start playback from
     """
 
     # Only import and start web server if enabled
@@ -183,11 +139,11 @@ if __name__ == '__main__':
         except Exception as e:
             log(f"Failed to start config web server: {str(e)}", xbmc.LOGERROR)
 
-    # Start TALKNEWS monitor if enabled
+    # Start STANDANEWS monitor if enabled
     try:
         start_monitor()
     except Exception as e:
-        log(f"Failed to start TALKNEWS monitor: {str(e)}", xbmc.LOGERROR)
+        log(f"Failed to start STANDANEWS monitor: {str(e)}", xbmc.LOGERROR)
 
     # Route the request based on the parameters
     router(sys.argv[2])

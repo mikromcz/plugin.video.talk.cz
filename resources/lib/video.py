@@ -1,244 +1,280 @@
-import threading
-import time
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
+import time
+import requests
 import xbmc
+import xbmcaddon
 import xbmcgui
 import xbmcplugin
-from bs4 import BeautifulSoup
-from .auth import get_session, require_session
-from .cache import get_video_details
-from .constants import _HANDLE, _ADDON
-from .utils import (get_url, log, get_image_path, get_clearlogo_path, normalize_title,
-                    find_player_value, parse_video_description)
+from .auth import AJAX_HEADERS, get_session, require_session, fetch_page
+from .constants import _HANDLE, _ADDON, BASE_URL, YT_CHANNEL_ID
+from .hlsproxy import start_proxy
+from .scraper import (parse_video_page, parse_embed_playlist, parse_hls_resolutions,
+                      parse_live_stream, youtube_video_id)
+from .utils import get_url, log, get_image_path, format_time, brand_text, set_episode_info
 
-_COLORING_RE = re.compile(r'^coloring-(\d+)$')
+# Index matches the 'video_quality' setting
 _QUALITIES = ['Auto', '1080p', '720p', '480p', '360p', '240p']
 
-def _find_coloring_number(soup):
-    """
-    Find the show's "coloring" number on a video page, used to pick the
-    matching clearlogo (https://www.talktv.cz/images/logo-<coloring>.svg).
-
-    Prefers the video's own detail wrapper over unrelated coloring-N classes
-    that can appear further down the page in a "related videos" section.
-    """
-    candidates = [soup.find(class_=name)
-                  for name in ('video__detail--box', 'podcasts__player', 'details__info')]
-    # Last resort: first coloring-N class found anywhere on the page
-    candidates.append(soup.find(class_=_COLORING_RE))
-
-    for element in candidates:
-        if not element:
-            continue
-        for css_class in element.get('class', []):
-            match = _COLORING_RE.match(css_class)
-            if match:
-                return match.group(1)
-
-    return None
+# Report progress to the web after this many seconds of actual watching
+# (the site's own player uses the same interval)
+_REPORT_EVERY = 20
 
 # Global progress monitor instance
 _progress_monitor = None
 _monitor_lock = threading.Lock()
 
-def play_video(video_url, requested_quality=None, start_time=None):
+def _addon_installed(addon_id):
+    """True when the addon is installed and enabled."""
+    try:
+        xbmcaddon.Addon(addon_id)
+        return True
+    except RuntimeError:
+        return False
+
+def _pick_height(available, requested):
     """
-    Play a video from the provided URL with optional quality and start time
+    Choose a resolution height from the available ones.
 
     Args:
-        video_url (str): URL of the video to play
-        requested_quality (str): Optional quality preference (Auto, 1080p, 720p, 480p, 360p, 240p)
-        start_time (int): Optional start time in seconds for video playback
+        available (list): Heights, highest first, e.g. [1080, 720, 480]
+        requested (str): 'Auto' or e.g. '720p'
 
-    Example:
-        play_video('https://www.talktv.cz/video/1726/marcel-kolaja-regulace-ai-cookie-listy-tiktok-a-bezpecnost-monopoly-na-trhu-a-ochrana-spotrebitele-papirova-brcka', '720p', 300)
+    Returns:
+        int: The requested height, else the best one below it, else the lowest
+        available. For 'Auto' the highest available.
+    """
+    if requested == 'Auto':
+        return available[0]
+    wanted = int(requested.rstrip('p'))
+    lower = [h for h in available if h <= wanted]
+    return lower[0] if lower else available[-1]
+
+def _working_heights(base_url, heights):
+    """
+    Heights whose HLS variant playlist can actually be downloaded.
+
+    Bunny sometimes fails to serve a single variant playlist of a video
+    (e.g. '720p/video.m3u8' answering 502 while the others work).
+    inputstream.adaptive gives up on the whole video when its first pick is
+    such a variant, so the variants are checked up front.
+
+    Args:
+        base_url (str): Signed URL of the video's directory (ends with '/')
+        heights (list): Heights from the master playlist
+
+    Returns:
+        list: The working heights, in the same order
     """
 
-    # Get a session for making HTTP requests
+    def _ok(height):
+        try:
+            response = requests.get(f'{base_url}{height}p/video.m3u8', timeout=10)
+            return response.status_code == 200
+        except requests.exceptions.RequestException:
+            return False
+
+    with ThreadPoolExecutor(max_workers=len(heights)) as executor:
+        results = list(executor.map(_ok, heights))
+    return [height for height, ok in zip(heights, results) if ok]
+
+def resolve_stream(embed_url, requested_quality, prefer_hls):
+    """
+    Turn a Bunny Stream embed URL into a playable stream URL.
+
+    The embed page holds the signed HLS master playlist
+    (https://vz-.../bcdn_token=.../<guid>/playlist.m3u8). The token is part of
+    the path, so the quality variants ('720p/video.m3u8') and MP4 renditions
+    ('play_720p.mp4') next to it are signed too.
+
+    Args:
+        embed_url (str): player.mediadelivery.net/embed/... URL from the video page
+        requested_quality (str): 'Auto' or e.g. '720p'
+        prefer_hls (bool): HLS (True) or MP4 (False)
+
+    Returns:
+        dict: url, hls (bool), heights (working qualities, highest first),
+        broken (qualities whose HLS playlist fails); None when the stream
+        wasn't found
+    """
+
+    embed = requests.get(embed_url, headers={'Referer': BASE_URL + '/'}, timeout=10)
+    if embed.status_code != 200:
+        log(f"Failed to fetch player embed: {embed.status_code}", xbmc.LOGERROR)
+        return None
+
+    master_url = parse_embed_playlist(embed.text)
+    if not master_url:
+        log("HLS playlist not found in player embed", xbmc.LOGERROR)
+        return None
+
+    # See which resolutions this video has
+    base_url = master_url[:-len('playlist.m3u8')]
+    available = []
+    try:
+        master = requests.get(master_url, timeout=10)
+        if master.status_code == 200:
+            available = parse_hls_resolutions(master.text)
+    except requests.exceptions.RequestException as e:
+        log(f"Failed to read HLS playlist: {str(e)}", xbmc.LOGWARNING)
+
+    if not available:
+        log("No resolution info, falling back to adaptive HLS", xbmc.LOGWARNING)
+        return {'url': master_url, 'hls': True, 'heights': [], 'broken': []}
+
+    broken = []
+    if prefer_hls:
+        working = _working_heights(base_url, available)
+        broken = [height for height in available if height not in working]
+        if broken:
+            log(f"Broken HLS variants {broken}, working: {working}", xbmc.LOGWARNING)
+        if not working:
+            # Nothing to choose from; let the player try and report the error
+            return {'url': master_url, 'hls': True, 'heights': available, 'broken': []}
+        available = working
+        # Adaptive HLS (the proxy leaves broken variants out of the master)
+        if requested_quality == 'Auto':
+            log(f"Adaptive HLS, qualities: {available}", xbmc.LOGINFO)
+            return {'url': master_url, 'hls': True, 'heights': available, 'broken': broken}
+
+    height = _pick_height(available, requested_quality)
+    log(f"Selected {height}p ({'HLS' if prefer_hls else 'MP4'}), available: {available}", xbmc.LOGINFO)
+    if prefer_hls:
+        url = f'{base_url}{height}p/video.m3u8'
+    else:
+        url = f'{base_url}play_{height}p.mp4'
+    return {'url': url, 'hls': prefer_hls, 'heights': available, 'broken': broken}
+
+def play_video(video_id, requested_quality=None, start_time=None):
+    """
+    Play a video with optional quality and start time
+
+    Args:
+        video_id (str): Public video ID, e.g. 'xFrBWp6BK' (standashow.cz/video-xFrBWp6BK)
+        requested_quality (str): Optional quality (Auto, 1080p, 720p, 480p, 360p, 240p)
+        start_time (int): Optional start time in seconds for video playback
+    """
+
     session = require_session()
     if not session:
         xbmcplugin.setResolvedUrl(_HANDLE, False, xbmcgui.ListItem())
         return
 
     try:
-        log(f"Attempting to play video: {video_url}", xbmc.LOGINFO)
-        response = session.get(video_url, timeout=10)
-        if response.status_code != 200:
-            log(f"Failed to fetch video page: {response.status_code}", xbmc.LOGERROR)
+        log(f"Attempting to play video: {video_id}", xbmc.LOGINFO)
+        html = fetch_page(session, f'/video-{video_id}')
+        if html is None:
             xbmcplugin.setResolvedUrl(_HANDLE, False, xbmcgui.ListItem())
             return
 
-        # Parse the HTML response
-        soup = BeautifulSoup(response.text, 'html.parser')
-        video_element = soup.find('video-js')
-        if not video_element:
-            log("Video player element not found in page", xbmc.LOGERROR)
+        details = parse_video_page(html)
+        if not details['embed_url']:
+            log("No player on video page (subscription required?)", xbmc.LOGERROR)
+            xbmcgui.Dialog().notification('Video není dostupné', 'Přehrávač nenalezen, je předplatné aktivní?', xbmcgui.NOTIFICATION_ERROR)
             xbmcplugin.setResolvedUrl(_HANDLE, False, xbmcgui.ListItem())
             return
 
-        # Get stream type and quality preferences
-        prefer_hls = int(_ADDON.getSetting('preferred_stream')) == 0  # 0=HLS, 1=MP4
+        # Stream type and quality preferences
+        prefer_hls = _ADDON.getSettingInt('preferred_stream') == 0  # 0=HLS, 1=MP4
         if not requested_quality:
-            quality_index = int(_ADDON.getSetting('video_quality'))
-            requested_quality = _QUALITIES[quality_index]
+            quality_index = _ADDON.getSettingInt('video_quality')
+            requested_quality = _QUALITIES[quality_index] if 0 <= quality_index < len(_QUALITIES) else 'Auto'
 
-        # Find the best available source
-        sources = video_element.find_all('source')
-        selected_url = None
-        use_hls = False
-
-        # Try HLS for Auto quality when HLS is preferred
-        if requested_quality.lower() == 'auto' and prefer_hls:
-            for source in sources:
-                if source.get('type') == 'application/x-mpegURL':
-                    selected_url = source['src']
-                    use_hls = True
-                    log("Selected HLS stream for auto quality", xbmc.LOGINFO)
-                    break
-
-        # If no HLS selected or MP4 preferred, try MP4
-        if not selected_url:
-            qualities = _QUALITIES[1:]  # everything below 'Auto'
-            if requested_quality != 'Auto':
-                # Start from requested quality
-                start_idx = qualities.index(requested_quality)
-                qualities = qualities[start_idx:]
-
-            for quality in qualities:
-                for source in sources:
-                    if (source.get('type') == 'video/mp4' and
-                        quality in source.get('src', '')):
-                        selected_url = source['src']
-                        log(f"Selected {quality} MP4 stream", xbmc.LOGINFO)
-                        break
-                if selected_url:
-                    break
-
-        # Fallback to first available source
-        if not selected_url and sources:
-            selected_url = sources[0]['src']
-            log("Falling back to first available source", xbmc.LOGWARNING)
-
-        if not selected_url:
-            log("No playable source found", xbmc.LOGERROR)
+        stream = resolve_stream(details['embed_url'], requested_quality, prefer_hls)
+        if not stream:
+            xbmcgui.Dialog().notification('Chyba', 'Nepodařilo se načíst stream videa', xbmcgui.NOTIFICATION_ERROR)
             xbmcplugin.setResolvedUrl(_HANDLE, False, xbmcgui.ListItem())
             return
 
-        # Setup playback
-        play_item = xbmcgui.ListItem(path=selected_url)
+        stream_url, is_hls = stream['url'], stream['hls']
+        if is_hls:
+            # Rides out Bunny's passing 502s on single segments (see hlsproxy)
+            stream_url = start_proxy(stream_url, stream['heights'], stream['broken'])
 
-        # Configure inputstream
-        if use_hls:
-            play_item.setMimeType('application/x-mpegURL')
-            play_item.setProperty('inputstream', 'inputstream.adaptive')
+        play_item = xbmcgui.ListItem(path=stream_url)
+        if is_hls:
+            play_item.setMimeType('application/vnd.apple.mpegurl')
+            if _addon_installed('inputstream.adaptive'):
+                play_item.setProperty('inputstream', 'inputstream.adaptive')
         else:
             play_item.setMimeType('video/mp4')
-
         play_item.setContentLookup(False)
 
         try:
-            # Same description the listing shows, parsed the same way
-            _date, description = parse_video_description(soup)
-
-            # Get title if available
-            title = soup.find('h1', class_='details__header')
-            if title:
-                title = normalize_title(title.text)
-
-            # Set video metadata
-            info_tag = play_item.getVideoInfoTag()
-            info_tag.setMediaType('video')
-            if description:
-                info_tag.setPlot(description)
-            if title:
-                info_tag.setTitle(title)
-
-            # Set clearlogo based on the show's "coloring" class, if found
-            coloring_number = _find_coloring_number(soup)
-            if coloring_number:
-                play_item.setArt({'clearlogo': get_clearlogo_path(coloring_number)})
-
+            set_episode_info(play_item, video_id, details['title'], details['description'],
+                             details['duration'], details['date'])
         except Exception as e:
             log(f"Failed to set video metadata: {str(e)}", xbmc.LOGWARNING)
 
-        # Get monitor reference once for this playback session
+        # Hand the video over to the progress monitor, which reports the
+        # watching position back to the web
         monitor = get_progress_monitor()
-
-        # Handle start time if specified
         if start_time:
             monitor.initial_position = start_time
             log(f"Setting initial position to {start_time}s", xbmc.LOGINFO)
+        monitor.start(video_id, details['progress_path'], details['duration'])
 
-        # Extract and store video ID
-        #
-        # Original JS code on the video page footer:
-        # initPlayerComponent({
-        #     "videoTitle":"Marcel Kolaja: regulace AI, cookie lišty, TikTok a bezpečnost, monopoly na trhu a ochrana spotřebitele, papírová brčka...",
-        #     "posterUrl":"https://static.talktv.cz/upload/videos/gl4vZ6yK-poster-sGox3q.jpg",
-        #->   "videoId":1726,
-        #     "debugMode":false,
-        #     "overrideNative":true,
-        #     "overrideChromecastSource":false,
-        #     "overrideChromecastSourceOriginal":false,
-        #     "canShowChromecastWarning":true,
-        #     "canShowChromecastRevert":false,
-        #     "videoFallbackUrl":"https://vz-b80bf3f2-495.b-cdn.net/bcdn_token=isq0PSmvxnfa054B4A9CTah_xT-L3gfS9OfvqCMp4do&expires=1735482522&token_path=%2Ffbed3ada-c002-475d-9545-d5e679746370/fbed3ada-c002-475d-9545-d5e679746370/play_720p.mp4",
-        #     "ssVideoPos":5899,
-        #     "ssVideoTime":1735309692
-        # });
-        try:
-            video_id = find_player_value(soup, 'videoId')
-            if video_id:
-                monitor.video_id = video_id
-        except Exception as e:
-            log(f"Error extracting video ID: {str(e)}", xbmc.LOGERROR)
-
-        # Start playback
         xbmcplugin.setResolvedUrl(_HANDLE, True, listitem=play_item)
 
     except Exception as e:
         log(f"Error during video playback setup: {str(e)}", xbmc.LOGERROR)
+        xbmcgui.Dialog().notification('Chyba', 'Chyba při spuštění videa', xbmcgui.NOTIFICATION_ERROR)
         xbmcplugin.setResolvedUrl(_HANDLE, False, xbmcgui.ListItem())
 
-def select_quality(video_url):
+def select_quality(video_id):
     """
-    Allows the user to select the quality of the video to play from the given URL
+    Ask for a quality, then play the video in it
 
     Args:
-        video_url (str): URL of the video to play
+        video_id (str): Public video ID
     """
 
-    # Handle quality selection via dialog
-    dialog = xbmcgui.Dialog()
-    selected = dialog.select('Vyberte kvalitu', _QUALITIES)
-
+    selected = xbmcgui.Dialog().select('Vyberte kvalitu', _QUALITIES)
     if selected >= 0:  # If user didn't cancel
-        quality = _QUALITIES[selected]
-        xbmc.Player().play(get_url(action='play', video_url=video_url, quality=quality))
+        xbmc.Player().play(get_url(action='play', video_id=video_id, quality=_QUALITIES[selected]))
 
-def skip_yt_part(video_url):
+def resume_from_web(video_id):
     """
-    Skips a specific part of a YouTube video based on the provided URL
+    Play a video from the position stored on the web (where it was last
+    watched on standashow.cz or another device).
 
     Args:
-        video_url (str): URL of the YouTube video to play
+        video_id (str): Public video ID
     """
+
+    dialog = xbmcgui.Dialog()
 
     try:
-        # Get the skip time from settings (in minutes)
-        skip_time = int(_ADDON.getSetting('skip_yt_time'))
+        session = require_session()
+        if not session:
+            return False
 
-        # Convert minutes to seconds for the seek parameter
-        seek_time = skip_time * 60
+        html = fetch_page(session, f'/video-{video_id}')
+        details = parse_video_page(html) if html else None
+        if details is None:
+            dialog.notification('Chyba', 'Nepodařilo se načíst video')
+            return False
 
-        # Pass the seek time as a URL parameter so play_video() can seek to it once
-        # playback begins (see resume_from_web() for why a ListItem resume point here
-        # would be discarded instead).
-        xbmc.Player().play(get_url(action='play', video_url=video_url, start_time=seek_time))
+        position = details['position']
+        if position > 0:
+            if dialog.yesno('Pokračovat v přehrávání', f'Chcete pokračovat v přehrávání od času {format_time(position)}?'):
+                # Pass the start time as a URL parameter so play_video() can seek to it
+                # once playback begins (a resume point set on this outer ListItem would be
+                # discarded, since Kodi re-invokes the plugin to resolve the actual stream
+                # and only the ListItem passed to setResolvedUrl() there is used).
+                xbmc.Player().play(get_url(action='play', video_id=video_id, start_time=position))
+                return True
+            return False
 
-        return True
+        if dialog.yesno('Přehrát od začátku', 'Žádná uložená pozice sledování na webu.\nChcete spustit přehrávání od začátku?'):
+            xbmc.Player().play(get_url(action='play', video_id=video_id))
+            return True
+        return False
+
     except Exception as e:
-        log(f'Error in skip_yt_part: {str(e)}', xbmc.LOGERROR)
+        log(f'Error in resume_from_web: {str(e)}', xbmc.LOGERROR)
+        dialog.notification('Chyba', 'Nepodařilo se pokračovat od pozice na webu')
         return False
 
 def _require_youtube_addon():
@@ -248,18 +284,31 @@ def _require_youtube_addon():
     Returns:
         bool: True if the YouTube addon is available
     """
-    import xbmcaddon
-    try:
-        xbmcaddon.Addon('plugin.video.youtube')
+    if _addon_installed('plugin.video.youtube'):
         return True
-    except Exception:
-        log("YouTube addon not installed", xbmc.LOGERROR)
-        xbmcgui.Dialog().ok('Chyba', 'Doplněk YouTube není nainstalován, nainstalujte jej pro zobrazení živých streamů.')
-        return False
+    log("YouTube addon not installed", xbmc.LOGERROR)
+    xbmcgui.Dialog().ok('Chyba', 'Doplněk YouTube není nainstalován, nainstalujte jej pro zobrazení živých streamů.')
+    return False
+
+def _youtube_channel_live_url():
+    """
+    plugin:// URL of the STANDASHOW channel's live streams in the YouTube addon.
+
+    The YouTube addon 8 (a rewrite, beta as of December 2026) dropped the
+    '/channel/<id>/live/' route: it logs "unknown route" and shows nothing.
+    There it opens the channel page instead, which shows a Live row
+    (depending on the addon's "channel rows" setting). Older versions keep
+    the live-only listing.
+    """
+    version = xbmcaddon.Addon('plugin.video.youtube').getAddonInfo('version')
+    match = re.match(r'(\d+)', version)
+    if match and int(match.group(1)) >= 8:
+        return f'plugin://plugin.video.youtube/channel/{YT_CHANNEL_ID}/'
+    return f'plugin://plugin.video.youtube/channel/{YT_CHANNEL_ID}/live/'
 
 def yt_live():
     """
-    Create directory with two stream options: public (Čumilové) and VIP
+    Directory with the two live stream options: public (Čumil) and VIP
 
     Note: This function requires the YouTube addon to be installed
     """
@@ -269,46 +318,27 @@ def yt_live():
             xbmcplugin.endOfDirectory(_HANDLE, succeeded=False)
             return False
 
-        # STANDASHOW YouTube channel ID
-        # https://www.youtube.com/@StandaShow
-        # https://www.youtube.com/channel/UCeDNCzyWtX6Y1ThbVuxbrtw
-        channel_id = 'UCeDNCzyWtX6Y1ThbVuxbrtw'
+        image_path = get_image_path('fa-video-solid-full.png')
 
-        # Construct the URL for the public live streams page
-        youtube_url = f'plugin://plugin.video.youtube/channel/{channel_id}/live/'
-
-        log("Creating directory items for live streams", xbmc.LOGINFO)
-
-        # Create list item for public stream (Čumilové stream)
+        # Public live streams on the STANDASHOW YouTube channel
         list_item_public = xbmcgui.ListItem(label='Čumil stream')
+        list_item_public.setArt({'thumb': image_path, 'icon': image_path})
         info_tag_public = list_item_public.getVideoInfoTag()
         info_tag_public.setTitle('Čumil stream')
-        info_tag_public.setPlot('Veřejné živé streamy na YouTube kanálu [COLOR limegreen]STANDASHOW[/COLOR].\n\n[COLOR slategrey]Poznámka: Otevře doplněk YouTube v sekci živých přenosů na kanálu @StandaShow.[/COLOR]')
+        info_tag_public.setPlot(brand_text('Veřejné živé streamy na YouTube kanálu [COLOR limegreen]STANDASHOW[/COLOR].\n\n[COLOR slategrey]Poznámka: Otevře kanál @StandaShow v doplňku YouTube (v nové verzi doplňku je přenos v řádku Live).[/COLOR]'))
+        xbmcplugin.addDirectoryItem(_HANDLE, _youtube_channel_live_url(), list_item_public, isFolder=True)
 
-        # Add the public stream directory item
-        xbmcplugin.addDirectoryItem(_HANDLE, youtube_url, list_item_public, isFolder=True)
-
-        # Create list item for VIP stream
+        # VIP stream: linked from the homepage while it's live
         list_item_vip = xbmcgui.ListItem(label='VIP stream')
+        list_item_vip.setArt({'thumb': image_path, 'icon': image_path})
         info_tag_vip = list_item_vip.getVideoInfoTag()
         info_tag_vip.setTitle('VIP stream')
-        info_tag_vip.setPlot('Exkluzivní VIP stream pro předplatitele [COLOR limegreen]TALK[/COLOR]u.\n\n[COLOR slategrey]Poznámka: Otevře živý přenos na YouTube kanálu @StandaShowEXTRA.\n\nStream musí být aktivní na talktv.cz.[/COLOR]')
+        info_tag_vip.setPlot(brand_text('Exkluzivní VIP stream pro předplatitele [COLOR limegreen]STANDASHOW[/COLOR].\n\n[COLOR slategrey]Poznámka: Stream musí být aktivní na standashow.cz (označený jako LIVE na hlavní stránce).[/COLOR]'))
+        xbmcplugin.addDirectoryItem(_HANDLE, get_url(action='vip_stream'), list_item_vip, isFolder=False)
 
-        image_path = get_image_path('fa-video-solid-full.png')
-        list_item_vip.setArt({
-            'thumb': image_path,
-            'icon': image_path
-        })
-
-        # Add the VIP stream directory item
-        vip_url = get_url(action='vip_stream')
-        xbmcplugin.addDirectoryItem(_HANDLE, vip_url, list_item_vip, isFolder=False)
-
-        # Set the plugin category and content type
         xbmcplugin.setPluginCategory(_HANDLE, 'Živě')
         xbmcplugin.setContent(_HANDLE, 'files')
         xbmcplugin.endOfDirectory(_HANDLE)
-
         return True
 
     except Exception as e:
@@ -319,153 +349,44 @@ def yt_live():
 
 def yt_vip_stream():
     """
-    Check TALK.cz homepage for VIP stream link and open it in YouTube addon
-
-    The VIP stream link is located in:
-    body > div.container > main > a.hero.hero--secondary.hero--link
+    Find the VIP stream on the standashow.cz homepage and open it in the
+    YouTube addon. While a stream is live, the homepage hero carries a LIVE
+    badge and links subscribers straight to the YouTube stream.
     """
 
     try:
         if not _require_youtube_addon():
             return False
 
-        # Get authenticated session
         session = require_session()
         if not session:
             return False
 
-        log("Fetching VIP stream from TALK.cz homepage", xbmc.LOGINFO)
-
-        # Fetch the homepage
-        response = session.get('https://www.talktv.cz/', timeout=10)
-        if response.status_code != 200:
-            log(f"Failed to fetch homepage: {response.status_code}", xbmc.LOGERROR)
+        log("Looking for VIP stream on the homepage", xbmc.LOGINFO)
+        html = fetch_page(session, '/')
+        if html is None:
             xbmcgui.Dialog().notification('Chyba', 'Nepodařilo se načíst hlavní stránku')
             return False
 
-        # Parse the HTML
-        soup = BeautifulSoup(response.text, 'html.parser')
-
-        # Find VIP stream link
-        # Looking for: body > div.container > main > a.hero.hero--secondary.hero--link
-        vip_link = soup.select_one('a.hero.hero--secondary.hero--link')
-
-        if not vip_link or not vip_link.get('href'):
-            log("VIP stream link not found on homepage", xbmc.LOGWARNING)
-            xbmcgui.Dialog().notification('VIP stream', 'VIP stream momentálně není dostupný')
-            return False
-
-        youtube_url = vip_link['href']
-        log(f"Found VIP stream URL: {youtube_url}", xbmc.LOGINFO)
-
-        # Check if the URL is actually a YouTube URL
-        if 'youtube.com' not in youtube_url and 'youtu.be' not in youtube_url:
-            log(f"Link is not a YouTube URL: {youtube_url}", xbmc.LOGWARNING)
-            xbmcgui.Dialog().notification('VIP stream', 'VIP stream momentálně není dostupný')
-            return False
-
-        # Extract video ID from YouTube URL
-        # Possible formats:
-        # https://youtube.com/live/u7sOFSAJY4Y
-        # https://www.youtube.com/watch?v=u7sOFSAJY4Y
-        video_id = None
-        if '/live/' in youtube_url:
-            video_id = youtube_url.split('/live/')[-1].split('?')[0]
-        elif 'watch?v=' in youtube_url:
-            video_id = youtube_url.split('watch?v=')[-1].split('&')[0]
-
+        live = parse_live_stream(html)
+        video_id = youtube_video_id(live['youtube_url']) if live and live['youtube_url'] else None
         if not video_id:
-            log(f"Could not extract video ID from URL: {youtube_url}", xbmc.LOGERROR)
-            xbmcgui.Dialog().notification('Chyba', 'Neplatný formát YouTube URL')
+            log(f"No live YouTube link on homepage: {live}", xbmc.LOGINFO)
+            xbmcgui.Dialog().notification('VIP stream', 'VIP stream momentálně není dostupný')
             return False
 
-        # Construct YouTube plugin URL
         yt_plugin_url = f'plugin://plugin.video.youtube/play/?video_id={video_id}'
-
         log(f"Opening VIP stream in YouTube addon: {yt_plugin_url}", xbmc.LOGINFO)
 
-        # Create list item and play
-        list_item = xbmcgui.ListItem(label='VIP stream')
+        list_item = xbmcgui.ListItem(label=live['title'] or 'VIP stream')
+        list_item.setArt({'thumb': live['image']})
         xbmc.Player().play(item=yt_plugin_url, listitem=list_item)
-
         return True
 
     except Exception as e:
         log(f'Error in yt_vip_stream: {str(e)}', xbmc.LOGERROR)
         xbmcgui.Dialog().notification('Chyba', 'Chyba při načítání VIP streamu')
         return False
-
-def resume_from_web(video_url):
-    """
-    Resume playback from the web position.
-
-    Args:
-        video_url (str): URL of the video to resume
-    """
-
-    dialog = xbmcgui.Dialog()
-
-    try:
-        web_position = check_web_resume(video_url)
-        if web_position:
-            # Convert seconds to readable time format
-            hours = web_position // 3600
-            minutes = (web_position % 3600) // 60
-            seconds = web_position % 60
-
-            if hours > 0:
-                time_str = f'{hours}:{minutes:02d}:{seconds:02d}'
-            else:
-                time_str = f'{minutes}:{seconds:02d}'
-
-            # Ask user if they want to resume from this position
-            resume = dialog.yesno('Pokračovat v přehrávání', f'Chcete pokračovat v přehrávání od času {time_str}?')
-
-            if resume:
-                # Pass the start time as a URL parameter so play_video() can seek to it
-                # once playback begins (a resume point set on this outer ListItem would be
-                # discarded, since Kodi re-invokes the plugin to resolve the actual stream
-                # and only the ListItem passed to setResolvedUrl() there is used).
-                xbmc.Player().play(get_url(action='play', video_url=video_url, start_time=web_position))
-                return True
-            else:
-                return False
-
-        # No web position stored (a declined resume already returned above)
-        start = dialog.yesno('Přehrát od začátku', 'Žádná uložená pozice sledování na webu.\nChcete spustit přehrávání od začátku?')
-
-        if start:
-            xbmc.Player().play(get_url(action='play', video_url=video_url))
-            return True
-
-        return False
-
-    except Exception as e:
-        log(f'Error in resume_from_web: {str(e)}', xbmc.LOGERROR)
-        dialog.notification('Chyba', 'Nepodařilo se pokračovat od pozice na webu')
-        return False
-
-def check_web_resume(video_url):
-    """
-    Check if there's a resume point on the web.
-
-    The position lives in the initPlayerComponent({... "ssVideoPos":5899 ...})
-    call in the video page footer; get_video_details() already fetches that page
-    and reads it when asked, so this just picks the value out of its result.
-
-    Args:
-        video_url (str): URL of the video to check
-
-    Returns:
-        int: Web resume position in seconds, or None if unavailable
-    """
-
-    session = get_session()
-    if not session:
-        return None
-
-    resume_position = get_video_details(session, video_url, need_resume=True)[2]
-    return int(resume_position) if resume_position else None
 
 def get_progress_monitor():
     """
@@ -480,76 +401,69 @@ def get_progress_monitor():
 
 class ProgressMonitor(xbmc.Player):
     """
-    Progress monitor class to track video playback progress and send updates to the server.
+    Tracks playback and reports the watching position to standashow.cz, the
+    same way the site's own player does: a POST to /video-ID?do=progress with
+    positionSeconds, watchTimeSeconds (seconds actually watched in this
+    session) and durationSeconds, every 20 seconds of watching, plus once more
+    when playback stops. Finishing a video reports position 0.
 
-    Note: This class extends the xbmc.Player class to inherit playback methods.
+    Note: This class extends the xbmc.Player class to get playback callbacks.
     """
 
     def __init__(self):
         super().__init__()
-        self._video_id = None
         self.monitor = xbmc.Monitor()
+        self.video_id = None
+        self.progress_path = None
+        self.duration = 0
         self.session = None
         self.stop_thread = False
         self.progress_thread = None
-        self.initial_position = 0  # Add this new property
-        self._cleanup_called = False
+        self.initial_position = 0
         self._last_position = 0  # Polled every second, flushed on playback stop
+        self._watch_time = 0.0
         self._final_position_sent = False
         log("ProgressMonitor initialized", xbmc.LOGINFO)
 
-    def __del__(self):
-        """Destructor to ensure cleanup when object is garbage collected"""
-        if not self._cleanup_called:
-            log("ProgressMonitor destructor called, cleaning up", xbmc.LOGINFO)
-            self.cleanup()
+    def start(self, video_id, progress_path, duration):
+        """
+        Start monitoring a new video.
 
-    def __enter__(self):
-        """Context manager entry"""
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        """Context manager exit - ensures cleanup"""
-        self.cleanup()
-        return False  # Don't suppress exceptions
-
-    @property
-    def video_id(self):
-        return self._video_id
-
-    @video_id.setter
-    def video_id(self, value):
-        self._video_id = value
-        if value:
-            log(f"Video ID set to: {value}", xbmc.LOGINFO)
-            self._start_monitoring()
-
-    def _start_monitoring(self):
-        # Start the monitoring thread.
+        Args:
+            video_id (str): Public video ID
+            progress_path (str): '/video-ID?do=progress' from the video page
+            duration (int): Video length in seconds
+        """
 
         try:
-            # Get a new session
+            # Session is owned by auth.py's cache, never closed here
             self.session = get_session()
             if not self.session:
                 log("Failed to get session for monitoring", xbmc.LOGERROR)
                 return
+            if not progress_path:
+                log("Video page has no progress URL, not reporting position", xbmc.LOGWARNING)
+                return
 
-            # Stop existing thread if running (shorter timeout than cleanup:
-            # this runs while the user is waiting for playback to start)
-            self._stop_progress_thread(timeout=3.0)
+            # Stop existing thread if running (short timeout: this runs while
+            # the user is waiting for playback to start)
+            self._stop_progress_thread()
 
-            # Start new monitoring thread
+            self.video_id = video_id
+            self.progress_path = progress_path
+            self.duration = duration
             self.stop_thread = False
             self._last_position = 0
+            self._watch_time = 0.0
             self._final_position_sent = False
             self.progress_thread = threading.Thread(target=self.monitor_progress)
             self.progress_thread.daemon = True
             self.progress_thread.start()
-            log(f"Started progress monitoring thread for video {self.video_id}", xbmc.LOGINFO)
+            log(f"Started progress monitoring thread for video {video_id}", xbmc.LOGINFO)
         except Exception as e:
             log(f"Error starting monitoring: {str(e)}", xbmc.LOGERROR)
 
-    def _stop_progress_thread(self, timeout=5.0):
+    def _stop_progress_thread(self, timeout=3.0):
         """
         Signal the progress thread to stop and wait for it, with timeout
         protection so a stuck thread can never block Kodi.
@@ -568,75 +482,49 @@ class ProgressMonitor(xbmc.Player):
         except Exception as e:
             log(f"Error joining progress thread: {str(e)}", xbmc.LOGERROR)
 
-    def cleanup(self):
-        """Clean up resources and stop monitoring with proper timeout protection"""
-        if self._cleanup_called:
-            return
-
-        log("Cleanup called", xbmc.LOGINFO)
-        self._cleanup_called = True
-
-        # Stop the monitoring thread
-        self._stop_progress_thread()
-
-        # Release session reference — session is owned by auth.py's cache, not closed here
-        # Closing it would invalidate the shared cached session used by the rest of the plugin
-
-        # Reset all attributes
-        self._video_id = None
-        self.session = None
-        self.progress_thread = None
-        self.stop_thread = False
-        self.initial_position = 0
-        self._last_position = 0
-        self._final_position_sent = False
-
-        log("ProgressMonitor cleanup completed", xbmc.LOGINFO)
-
     def _send_progress(self, position):
         """
-        Report a playback position to TALK.cz.
+        Report a playback position to standashow.cz.
 
         Args:
-            position (float): Position in seconds
+            position (float): Position in seconds; 0 marks the video as finished
         """
 
-        if not (self.video_id and self.session and position > 0):
+        if not (self.progress_path and self.session):
             return
 
+        data = {
+            'positionSeconds': str(int(position)),
+            'watchTimeSeconds': str(int(self._watch_time)),
+            'durationSeconds': str(int(self.duration or 0)),
+        }
         try:
-            log(f"Sending progress update for video {self.video_id} at position {int(position)}", xbmc.LOGINFO)
-            response = self.session.get(
-                'https://www.talktv.cz/srv/log-time',
-                params={
-                    'vid': self.video_id,
-                    'p': int(position),
-                    't': int(time.time()),
-                    's': 30
-                },
-                timeout=10
-            )
-
-            if response.status_code == 200:
-                log(f"Progress updated for video {self.video_id} at position {int(position)}", xbmc.LOGINFO)
-            else:
+            log(f"Sending progress for video {self.video_id}: {data}", xbmc.LOGINFO)
+            response = self.session.post(BASE_URL + self.progress_path, data=data,
+                                         headers=AJAX_HEADERS, timeout=10)
+            if response.status_code != 200:
                 log(f"Failed to update progress: {response.status_code}", xbmc.LOGWARNING)
         except Exception as e:
             log(f"Error sending progress update: {str(e)}", xbmc.LOGWARNING)
 
-    def _flush_final_position(self):
+    def _flush_final_position(self, finished=False):
         """
-        Send the last polled position once playback ends.
+        Send the final position once playback ends, so the last stretch of
+        watching (since the previous report) is synced to the web too.
 
-        The monitoring loop only reports every 30 seconds, so without this the
-        final stretch of watching is never synced to the web.
+        Args:
+            finished (bool): Playback reached the end - report position 0,
+                like the site does, so the video starts over next time
         """
 
-        if self._final_position_sent:
+        if self._final_position_sent or not self.video_id:
             return
         self._final_position_sent = True
 
-        if self._last_position > 0:
+        if finished:
+            log(f"Video {self.video_id} finished", xbmc.LOGINFO)
+            self._send_progress(0)
+        elif self._last_position > 0:
             log(f"Flushing final position {int(self._last_position)}s for video {self.video_id}", xbmc.LOGINFO)
             self._send_progress(self._last_position)
 
@@ -646,7 +534,7 @@ class ProgressMonitor(xbmc.Player):
 
     def onPlayBackEnded(self):
         """Kodi callback - playback reached the end of the video"""
-        self._flush_final_position()
+        self._flush_final_position(finished=True)
 
     def monitor_progress(self):
         """Monitor video progress and send updates to server with full exception protection"""
@@ -662,49 +550,53 @@ class ProgressMonitor(xbmc.Player):
 
         # Wait for playback to start
         attempt = 0
-        while attempt < 10 and (not self.isPlaying() or not self.isPlayingVideo()):
-            if self.monitor.waitForAbort(1):
+        while attempt < 15 and (not self.isPlaying() or not self.isPlayingVideo()):
+            if self.monitor.waitForAbort(1) or self.stop_thread:
                 return
             attempt += 1
-            log(f"Waiting for playback to start (attempt {attempt})", xbmc.LOGINFO)
+            log(f"Waiting for playback to start (attempt {attempt})", xbmc.LOGDEBUG)
 
         # If we have an initial position and playback has started, seek to it
         if self.initial_position > 0 and self.isPlaying() and self.isPlayingVideo():
             log(f"Seeking to initial position: {self.initial_position}", xbmc.LOGINFO)
             self.seekTime(self.initial_position)
+            self.initial_position = 0
             if self.monitor.waitForAbort(1):  # Give time for seek to complete
                 return
 
+        previous_position = None
+        previous_clock = None
+        since_report = 0.0
+
+        # Poll once a second: count seconds actually watched (seeks don't
+        # count, same rule as the site's player) and report every 20 of them
         while not self.monitor.abortRequested() and not self.stop_thread:
             try:
-                if not self.isPlaying() or not self.isPlayingVideo():
-                    # Nothing playing yet - wait a second and re-check
-                    if self.monitor.waitForAbort(1):
-                        return
-                    continue
-
-                current_time = self.getTime()
-                if current_time > 0:
-                    self._last_position = current_time
-
-                # Only send updates if we have a valid time
-                self._send_progress(current_time)
-            except Exception as e:
-                log(f"Error in progress monitoring: {str(e)}", xbmc.LOGWARNING)
-
-            # Wait 30 seconds before the next update, but keep polling the
-            # position every second so onPlayBackStopped() can flush an
-            # up-to-date value instead of one up to 30 seconds old
-            for _ in range(30):
-                if self.monitor.waitForAbort(1) or self.stop_thread or not self.isPlaying():
+                if not self.isPlaying():
                     return
-                try:
-                    position = self.getTime()
-                    if position > 0:
-                        self._last_position = position
-                except Exception:
-                    # getTime() throws once playback is gone - stop polling
-                    return
+                position = self.getTime()
+            except RuntimeError:
+                # getTime() throws once playback is gone
+                return
+
+            now = time.time()
+            if position > 0:
+                self._last_position = position
+            if previous_position is not None:
+                delta = position - previous_position
+                elapsed = now - previous_clock
+                # Normal playback advances about as fast as the clock; jumps
+                # (seeks) and pauses don't count as watching
+                if 0 < delta <= elapsed * 2 + 1:
+                    self._watch_time += delta
+                    since_report += delta
+            previous_position, previous_clock = position, now
+
+            if since_report >= _REPORT_EVERY:
+                since_report = 0.0
+                self._send_progress(position)
+
+            if self.monitor.waitForAbort(1):
+                return
 
         log("Progress monitoring loop ended", xbmc.LOGINFO)
-        self.initial_position = 0

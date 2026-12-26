@@ -1,14 +1,16 @@
-# Kodi doplněk pro TALK.cz (dříve TALKTV.cz, STANDASHOW)
+# Kodi doplněk pro STANDASHOW.cz (dříve TALK.cz, TALKTV.cz)
 
 > Napsáno téměř výhradně s pomocí Claude.AI.
 
 Roky jsem byl *čumilem*. Pak jsem se rozhodl stát se platícím členem, asi tři roky platil, ale stále jel v řežimu *čumil* - koukal jsem na streamy, když mě zaujal host a vystačil si s videi na YouTube. No a došlo mi, že platím a nevyužívám čistě proto, že jsem líný opustit Kodi a spustit celou epizodu na [TALK.cz](https://talk.cz).
 
+Od prosince 2026 je z TALKu [STANDASHOW.cz](https://www.standashow.cz) a doplněk verze 2.0 je přepsaný pro nový web.
+
 Jelikož existuje nepřeberné množství podobných doplňků, co jen berou data z webu a servírují videa do Kodi, rozhodl jsem se taky takový zkusit napsat.
 
 Ani pro Kodi ani v Pythonu jsem nikdy nic nepsal, ale s Claudem byla za jedno odpoledne hotová kostra funkčního doplňku a za týden po odpolednách řekl bych slušně fungující doplněk.
 
-> Doplněk vyžaduje aktivní předplatné na [TALK.cz](https://talk.cz)
+> Doplněk vyžaduje aktivní předplatné na [STANDASHOW.cz](https://www.standashow.cz)
 
 ## Instalace
 
@@ -20,7 +22,7 @@ Doplněk je dostupný na GitHubu odkud si můžete stáhnout samostatný ZIP, al
 
 ## Přihlášení
 
-Doplněk používá session cookie (PHPSESSID) z přihlášeného prohlížeče. Cookie má platnost 1 měsíc, ale pokud doplněk používáte pravidelně (nebo máte zapnuté sledování TALKNEWS), session se automaticky obnovuje a nemusíte se přihlašovat znovu. V praxi jsem se několik měsíců nemusel přihlašovat a jedu pořád na tu původní session.
+Doplněk používá session cookie (PHPSESSID) z přihlášeného prohlížeče. Cookie má platnost 1 měsíc, ale pokud doplněk používáte pravidelně (nebo máte zapnuté sledování STANDANEWS), session se automaticky obnovuje a nemusíte se přihlašovat znovu. V praxi jsem se několik měsíců nemusel přihlašovat a jedu pořád na tu původní session.
 
 ### Nastavení přes prohlížeč
 
@@ -31,7 +33,7 @@ Přidal jsem proto ulehčení ve formě zadání přes prohlížeč. V praxi to 
 3. **Konfigurační server se automaticky vypne po 10 minutách** a zároveň se vypne nastavení "Povolit konfigurační stránku" - dostanete o tom upozornění.
 4. Měla by se načíst stránka s detailními instrukcemi jak dál,
 
-    > *1. Klikněte na tlačítko "Otevřít TalkTV Přihlášení" níže*<br>
+    > *1. Klikněte na tlačítko "Otevřít STANDASHOW přihlášení" níže*<br>
     > *2. Přihlaste se přes email a heslo, nebo přes Patreon*<br>
     > *3. V novém okně klikněte pravým tlačítkem a vyberte "Prozkoumat" nebo stiskněte F12*<br>
     > *4. Přejděte na záložku "Application" (Chrome) nebo "Úložiště" (Firefox)*<br>
@@ -42,7 +44,7 @@ Přidal jsem proto ulehčení ve formě zadání přes prohlížeč. V praxi to 
     > *9. Pro otestování klikněte na tlačítko "Test".*<br>
     > *10. Pokud byl test úspěšný, můžete zavřít okno - konfigurační stránka se automaticky vypne po 10 minutách.*
 
-    1. Obsahuje tlačítko pro otevření přihlašovací stránky TALKu,
+    1. Obsahuje tlačítko pro otevření přihlašovací stránky STANDASHOW,
     2. kde se přihlásíte přes e-mail/heslo či Patreon,
     3. zkopírujete session cookie, vložíte do políčka a kliknete uložit,
     4. a to je vše.
@@ -51,7 +53,7 @@ Přidal jsem proto ulehčení ve formě zadání přes prohlížeč. V praxi to 
 
 ### Nastavení přes doplněk
 
-1. Přihlašte se normálně v prohlížeči na TALK.cz.
+1. Přihlaste se normálně v prohlížeči na STANDASHOW.cz (stejným e-mailem a heslem jako dříve na TALK.cz).
 2. Přejděte do Nástrojů pro vývojáře stiskem F12.
 3. Najděte hodnotu cookie PHPSESSID a zadejte ji do doplňku<br>
 4. Otestujte funkčnost tlačítkem **Test přihlášení**
@@ -65,63 +67,61 @@ Přidal jsem proto ulehčení ve formě zadání přes prohlížeč. V praxi to 
 * **Funkce**
     * **Přihlášení přes PHPSESSID** (cookie vykopírované z prohlížeče) - buď ručně, nebo přes webový konfigurační server
     * **Automatický konfigurační server** - webové rozhraní pro jednoduché zadání PHPSESSID s automatickým vypnutím po 10 minutách
-    * **Optimalizované session management** - cache s 1hodinovou platností snižuje zátěž serveru o 40-60%, automatický retry při dočasném výpadku sítě
-    * **Kešování popisů epizod a datumů** - menší zátěž pro server Talku, značné zrychlení doplňku; cache je nyní spolehlivě aktivní
-    * **Timeout 10s pro všechna HTTP volání** - doplněk se nezasekne při pomalém připojení
-    * **Skok na čas, kdy skončila YouTube část videa** (Tak trochu. Jen spustí video od času nastaveného v nastavení - průměrná délka YouTube části je cca 22 minut)
+    * **Session management** - cache s 1hodinovou platností, automatický retry při dočasném výpadku sítě
+    * **Kešování popisů epizod a datumů** - menší zátěž pro server, značné zrychlení doplňku
+    * **Výběr streamu a kvality** - HLS (adaptivní, nebo pevná kvalita) i MP4 v rozlišení 240p až 1080p
     * **Živé streamy** - veřejný "Čumil stream" i exkluzivní VIP stream pro předplatitele (přes doplněk YouTube)
-    * **Podpora ukládání pozice přehrávání** - Obousměrně: při přehrávání v Kodi se posílá pozice na web, a pokud je rozkoukáno na webu, tak se v Kodi přehraje od té pozice
-    * **Automatické sledování TALKNEWS** - Na pozadí kontroluje novinky a upozorní na ně. Zároveň udržuje session cookie aktivní. Neblokuje ukončení Kodi. Garantovaně běží pouze jedna instance monitoru, i po restartu Python kontextu
+    * **Podpora ukládání pozice přehrávání** - Obousměrně: při přehrávání v Kodi se posílá pozice na web, a z kontextového menu lze video spustit od pozice uložené na webu
+    * **Automatické sledování STANDANEWS** - Na pozadí kontroluje novinky a upozorní na ně. Zároveň udržuje session cookie aktivní. Neblokuje ukončení Kodi. Garantovaně běží pouze jedna instance monitoru, i po restartu Python kontextu
     * **Inteligentní notifikace** - Během přehrávání videa se zobrazí jen diskrétní upozornění s ikonou doplňku, detailní informace se zobrazí až po skončení přehrávání
-    * **Obsazení s fotografiemi** - Informace o videu obsahují moderátory s jejich fotografiemi pro lepší vizuální zážitek
-    * **Kontextové menu** - Přechod na YouTube kanál tvůrce přímo z menu videa (pokud je dostupný)
+    * **Obsazení s fotografiemi** - u Podcastů a TECHGUYS
     * **Sjednocené ikony** - Jednotný vzhled menu s ikonami Font Awesome
 
 * **Menu**
-    * **Hledání**
-    * **Poslední videa** - Vlastně stránka "Všechna videa".
-    * **Populární videa**
-    * **Nejlepší videa** - 16 nejlepších videí. Tahle kategorie ani není na webu 😀.
-    * **Pokračovat v přehrávání** - Neaktualizuje se při sledování přes Kodi 😌. (Zatím? 🤔)
-    * **Tvůrci** - V podmenu jsou všechny aktuální pořady od STANDASHOW po DESIGN TALK.
-    * **Archiv** - V podmenu jsou seznamy videí (IRL, HODNOCENÍ HOSTŮ, VOLBY, ...) a archivované pořady (JARDA VS. NAOMI 🪦).
+    * **STANDANEWS** - Novinky, ohlášené streamy a blog.
+    * **Nejnovější videa** - Stránka "Všechna videa".
+    * **Standa doporučuje** - Výběr z hlavní stránky.
+    * **Playlisty** - Podcasty, TECHGUYS, Rozhovory s odborníky, TALK archiv a další - načítají se přímo z webu.
+    * **Hledat**
     * **Živě** - Veřejný "Čumil stream" na YouTube + exkluzivní VIP stream pro předplatitele
 
-## Automatické sledování TALKNEWS
+## Automatické sledování STANDANEWS
 
-Doplněk umí na pozadí sledovat sekci TALKNEWS a upozornit na novinky. Tato funkce má několik výhod:
+Doplněk umí na pozadí sledovat sekci STANDANEWS a upozornit na novinky. Tato funkce má několik výhod:
 
 * **Automatické notifikace** - Při objevení novinky se zobrazí upozornění s ikonou doplňku
-* **Inteligentní upozorňování** - Během přehrávání videa jen diskrétní notifikace (název pořadu + titulek), po skončení detailní informace
+* **Inteligentní upozorňování** - Během přehrávání videa jen diskrétní notifikace, po skončení detailní informace
 * **Udržování session** - Pravidelné kontroly udržují session cookie aktivní, takže nemusíte řešit vypršení přihlášení
-* **Přímý přístup** - Můžete si nechat novinku rovnou zobrazit v Kodi
+* **Přímý přístup** - Novinku si můžete rovnou přečíst v Kodi
 
 ### Nastavení
 
 V nastavení doplňku (kategorie **Pokročilé**) najdete:
 
-* **Kontrolovat TALKNEWS** - Zapne/vypne automatické sledování
+* **Kontrolovat STANDANEWS** - Zapne/vypne automatické sledování
 * **Interval kontroly (hodiny)** - Jak často kontrolovat (1, 3, 6, 12, 24, 48 hodin, výchozí 6 hodin)
-* **Resetovat TALKNEWS monitor** - Vymaže posledně vidēnou novinku a restartuje sledování
+
+Okamžitou kontrolu spustíte z kontextového menu libovolné položky v STANDANEWS (**Zkontrolovat STANDANEWS**).
 
 ### Jak to funguje
 
 1. Při prvním spuštění si doplněk zapamatuje aktuálně nejnovější novinku
-2. V nastaveném intervalu kontroluje TALKNEWS sekci
-3. Pokud najde novou novinku, zobrazí notifikaci a nabídne jehjí přečtení
+2. V nastaveném intervalu kontroluje sekci STANDANEWS
+3. Pokud najde novou novinku, zobrazí notifikaci
 4. Každá kontrola zároveň "osvěží" session cookie, takže zůstáváte přihlášeni
 
 ## Co nefunguje
 
 * **Funkce**
-    * Přímé přihlášení přes jméno a heslo (web používá reCAPTCHA)
+    * Přímé přihlášení přes jméno a heslo (web používá ochranu proti robotům)
     * Přihlášení přes Patreon
+    * Seznam rozkoukaných videí (nový web ho zatím nemá)
 
 ## Poznámka
 
-> Neoficiální doplněk bez přímé vazby na TALK TV. Poskytuje přístup k obsahu dostupnému na talktv.cz pro přihlášené uživatele. Veškerý obsah a ochranné známky náleží jejich příslušným vlastníkům.
+> Neoficiální doplněk bez přímé vazby na STANDASHOW. Poskytuje přístup k obsahu dostupnému na standashow.cz pro přihlášené uživatele. Veškerý obsah a ochranné známky náleží jejich příslušným vlastníkům.
 
-Doplněk není vyvíjen TALKem, a neposkytují na něj žádnou podporu.
+Doplněk není vyvíjen STANDASHOW (dříve TALKem), a neposkytují na něj žádnou podporu.
 
 Nicméně jeho existence je Standou povolena 😉
 

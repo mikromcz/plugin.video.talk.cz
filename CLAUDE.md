@@ -4,26 +4,45 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is an unofficial Kodi video plugin for TALK.cz (formerly TALKTV.cz), a Czech podcast platform. The plugin provides access to premium content for authenticated users. The project was developed primarily using Claude.AI and serves subscribers of the TALK.cz platform.
+This is an unofficial Kodi video plugin for STANDASHOW.cz (formerly TALK.cz / TALKTV.cz), a Czech podcast platform. The plugin provides access to premium content for authenticated users. The project was developed primarily using Claude.AI and serves subscribers of the platform.
+
+In December 2026 the site was rebuilt as https://www.standashow.cz and the plugin was rewritten for it (v2.0.0). The addon ID and folder stay `plugin.video.talk.cz` so existing installs and settings carry over; the display name is STANDASHOW.
 
 ## Architecture
 
 ### Entry Point & Routing
 - `addon.py` - Main entry point containing the router that handles all actions and URL parameters
-- `resources/lib/constants.py` - Contains addon globals, menu structures, and category definitions
+- `resources/lib/constants.py` - Addon globals, site URL, main menu, and per-playlist extras (cast, archive show icons)
 
 ### Core Modules
-- `resources/lib/auth.py` - Authentication handling (PHPSESSID cookie-based)
-- `resources/lib/menu.py` - Menu generation and video listing logic
-- `resources/lib/video.py` - Video playback, quality selection, and streaming
-- `resources/lib/search.py` - Search functionality across TALK.cz content
-- `resources/lib/talknews.py` - TALKNEWS section (news articles and updates)
-- `resources/lib/cache.py` - Caching system for video metadata and performance
+- `resources/lib/scraper.py` - **All HTML parsing for standashow.cz.** Pure functions, no Kodi imports, so they can be tested outside Kodi (`dev/test_parser.py` against pages saved in `dev/standashow.cz/`)
+- `resources/lib/auth.py` - Authentication (PHPSESSID cookie), plus `fetch_page()` / `fetch_ajax()` helpers for site requests
+- `resources/lib/menu.py` - Main menu, playlists, paginated video listings, "Standa doporučuje"
+- `resources/lib/video.py` - Playback (Bunny Stream HLS/MP4), quality selection, web resume, live streams, `ProgressMonitor`
+- `resources/lib/hlsproxy.py` - Local HTTP proxy for HLS playback (retries Bunny's passing 502s, segment fallback to another quality)
+- `resources/lib/search.py` - Search (`/hledani?q=...`, single page of results)
+- `resources/lib/standanews.py` - STANDANEWS section (news, announced streams, blog)
+- `resources/lib/monitor.py` - Background STANDANEWS monitor
+- `resources/lib/cache.py` - Cache of video descriptions/dates, keyed by video ID
 - `resources/lib/webconfig.py` - Web server for easier PHPSESSID configuration (auto-shutdown after 10 minutes)
-- `resources/lib/utils.py` - Utility functions for data processing and formatting
+- `resources/lib/utils.py` - Logging, plugin URLs, image paths, cast lookup, `set_episode_info()` (video metadata shared by listings and the player), brand colouring
+
+### The standashow.cz site
+Server-rendered Nette app with Naja for AJAX. Key facts the code relies on:
+- **Video cards** share one markup everywhere: `a[data-video-preview-card]` with `href="/video-<publicId>"`, a thumbnail `<img>` (plus a `data-video-preview` hover image), title `<p>` and duration `<span>` (`1:22:47`)
+- **Pagination** is a Nette signal: each page links to the next with `a[data-load-more-trigger]` (`/videa?page=2&do=loadMore`). It must be requested as AJAX (`X-Requested-With: XMLHttpRequest`) and returns JSON `{"snippets": {"snippet--videoItems": ..., "snippet--videoControls": ...}}`. Plain `?page=N` is ignored. Always follow the returned link (it carries `loadedPages`) rather than building page URLs
+- **Signals need the `_nss` cookie** (Nette same-site check) or the site answers with a redirect. `auth.new_session()` sets it next to PHPSESSID
+- **Video page** (`/video-<id>`): `iframe[data-video-player-frame]` holds `data-video-player-src` (signed Bunny embed URL), `data-video-public-id`, `data-duration-seconds`, `data-server-position` (web resume position), `data-progress-url`. Description in `[data-description-full]` (date span + markdown blocks, including the chapter list)
+- **Playback**: the embed page (`player.mediadelivery.net/embed/...`) contains the signed HLS master `https://vz-.../bcdn_token=.../<guid>/playlist.m3u8`. The token is in the path, so `<height>p/video.m3u8` variants and `play_<height>p.mp4` files next to it are signed too (240p-1080p). The embed page needs `Referer: https://www.standashow.cz/` (newer Bunny library, 403 without it); the playlists, segments and MP4s don't. Bunny sometimes fails to serve one variant playlist (seen: `720p/video.m3u8` → 502 while its segments exist), and inputstream.adaptive then fails the whole video, so `video.resolve_stream()` checks every variant playlist first. Single segments also answer 502 now and then (minutes later they load), and inputstream.adaptive ends playback after six retries within ~3 s. So all HLS goes through `hlsproxy` on `http://127.0.0.1:<random port>` + the signed CDN path (relative playlist URIs resolve to the proxy as is): it retries 5xx/network errors for up to 10 s (under Kodi's 20 s low-speed timeout), then serves the same `videoN.ts` from the nearest other quality (Bunny cuts all qualities at the same points), and leaves broken variants out of the master so Auto stays adaptive. The proxy lives in the plugin process (Kodi waits on its threads) and stops once playback ends or another stream plays. MP4 is played directly
+- **Progress sync**: POST form data `positionSeconds`, `watchTimeSeconds` (seconds actually watched this session), `durationSeconds` to `/video-<id>?do=progress` as AJAX; every 20 watched seconds, once more on stop, and position 0 when finished (mirrors the site's player)
+- **Logged-in check**: pages contain `?do=logout` only for a logged-in user
+- **Session cookie**: PHPSESSID has `Max-Age` 90 days. If the server hands out a new PHPSESSID on a logged-in page, `auth.remember_rotated_cookie()` saves it to the `session_cookie` setting (called from `get_session()` and `fetch_page()`); an anonymous page never overwrites the setting
+- **STANDANEWS post** (`/standanews/<slug>`, login only): rendered into `#snippet--standanewsDetailModal`: an `<article>` with h1, date `<p>` and the text as `.markdown-content` twice (one copy in a `hidden` wrapper), then comments as `article#comment-<id>` (author `<strong>`, `<time datetime>` in UTC, text `<p>` with line breaks, likes in the like button). Replies carry an `ml-8` class and follow their parent. All comments are on the page, no paging. Shown in a text viewer with commenters' names in green
+- **Live stream**: while live, the homepage's first `<section>` is a hero with a `LIVE` badge; for subscribers it links to the YouTube stream
+- **Login form** uses ALTCHA (proof-of-work). The user decided to stay with cookie-only login and not automate it
 
 ### Authentication System
-The plugin uses PHPSESSID cookie-only authentication (email/password login is not possible due to reCAPTCHA). Two setup methods:
+The plugin uses PHPSESSID cookie-only authentication. Two setup methods:
 1. Web configuration interface (preferred) - `webconfig.py` runs a local HTTP server with auto-shutdown
 2. Manual cookie extraction from browser DevTools
 
@@ -32,25 +51,22 @@ Key auth patterns:
 - `get_session()` - silent session retrieval (used internally by monitor.py, video.py)
 
 ### Menu Structure
-Main categories defined in `constants.py`:
-- TALKNEWS - News and updates
-- Latest Videos, Popular Videos, Top Videos
-- Continue Watching (cross-platform position sync)
-- Creators (STANDASHOW, TECH GUYS, JADRNÁ VĚDA, etc.)
-- Archive & Video Lists
-- Search functionality
-- Live streams (via YouTube plugin) - both public "Čumil stream" and VIP stream for subscribers
+Main categories defined in `constants.MENU_CATEGORIES`:
+- STANDANEWS
+- Nejnovější videa (`/videa`)
+- Standa doporučuje (homepage section)
+- Playlisty (scraped from `/playlisty`, each a paginated listing)
+- Hledat
+- Živě (via YouTube plugin) - public "Čumil stream" and VIP stream for subscribers. YouTube addon 8+ (rewrite) has no `/channel/<id>/live/` route, so Čumil opens the channel page there (Live row, depending on its "channel rows" setting); older versions get the live listing. `/play/?video_id=` (VIP) works in both
 
 ### Video Streaming & Progress Monitoring
-- Supports both HLS (adaptive) and MP4 streams with quality selection, controlled by `preferred_stream` setting
-- Features YouTube part skipping and position synchronization with the web platform
+- `preferred_stream` (HLS/MP4) and `video_quality` (Auto/1080p...240p) apply to both: HLS+Auto plays the adaptive master playlist; a fixed quality plays that variant/MP4 or the nearest lower one the video has (read from the master playlist)
 - `video.py` contains `ProgressMonitor` class that extends `xbmc.Player` with threaded progress tracking
-- Progress monitoring uses singleton pattern with proper resource cleanup and thread management
-- Implements context manager pattern (`__enter__`/`__exit__`) for safe resource handling
-- Auto-cleanup with destructor methods and timeout protection for thread joins
+- One `ProgressMonitor` per plugin process (module-level singleton); a new `start()` stops the previous thread with a 3 s join timeout
+- Kodi's own resume point is never overwritten from the web; the web position is offered via the "Pokračovat od pozice na webu" context menu item
 
 ### Background Monitoring System
-- `monitor.py` contains `TalkNewsMonitor` class for background TALKNEWS monitoring
+- `monitor.py` contains `NewsMonitor` class for background STANDANEWS monitoring
 - Runs in daemon thread with configurable intervals (1-48 hours)
 - Uses `xbmc.Monitor().waitForAbort()` instead of `time.sleep()` for Kodi-friendly shutdown
 - `_should_stop()` helper checks both the `running` flag and `abortRequested()` for clean Kodi exit
@@ -60,13 +76,14 @@ Main categories defined in `constants.py`:
 - **Singleton guard (three layers)**:
   1. `_KODI_WINDOW = xbmcgui.Window(10000)` property (`_MONITOR_PROP`) — persists in Kodi's C++ memory across Python context restarts (`reuselanguageinvoker=false`), primary cross-invocation guard
   2. `_monitor_lock` threading lock — in-process guard for the same Python context
-  3. Save `last_seen_title` to settings *before* showing notification — prevents duplicate dialogs from race between multiple threads detecting the same new item
+  3. Save the last seen title to settings *before* showing notification — prevents duplicate dialogs from race between multiple threads detecting the same new item
 - `_KODI_WINDOW.clearProperty(_MONITOR_PROP)` called at the end of `_monitor_loop()` to release the guard on clean exit
-- `last_seen_title` is re-read from settings on *every* check rather than held for the thread's lifetime. the manual check `check_talknews_now()` (TALKNEWS item context menu "Zkontrolovat TalkNews") runs in a different Python context than the background thread (`reuselanguageinvoker=false`), so the setting is the only shared state between them
-- `_check_talknews()` returns `True` (new item announced), `False` (nothing new) or `None` (check failed)
+- The last seen title (`last_standanews_title` setting) is re-read from settings on *every* check rather than held for the thread's lifetime. The manual check `check_news_now()` (STANDANEWS item context menu "Zkontrolovat STANDANEWS") runs in a different Python context than the background thread (`reuselanguageinvoker=false`), so the setting is the only shared state between them
+- `_check_news()` returns `True` (new item announced), `False` (nothing new) or `None` (check failed)
+- The on/off setting keeps its old ID `monitor_talknews` so existing users' choice carries over
 
 ### Common Module Patterns
-- `_API_HEADERS` constant in `menu.py` for TALK.cz AJAX API requests
+- Parsing goes in `scraper.py`; Kodi modules only fetch (`auth.fetch_page` / `fetch_ajax`) and build ListItems
 - All menu listing functions follow the same pattern: `require_session()` + fetch + parse + addDirectoryItem + endOfDirectory
 - **Critical**: `xbmcplugin.endOfDirectory(_HANDLE, succeeded=False)` must be called on every early-return error path inside listing functions, or Kodi will show a permanent busy spinner. This includes both explicit `return` statements and `except` handlers.
 
@@ -76,11 +93,16 @@ This is a Kodi plugin with no build system. Development workflow:
 
 ### Testing & Debugging
 ```bash
+# Offline parser tests against saved pages (needs beautifulsoup4)
+python dev/test_parser.py
+
 # Enable debug logging in plugin settings, then check Kodi logs
 # Location varies by platform:
 # Windows: %APPDATA%\Kodi\kodi.log
 # Linux: ~/.kodi/temp/kodi.log
 ```
+
+`dev/` is gitignored: the saved pages contain the user's session-specific data (signed URLs, personal RSS token), so neither they nor the test script are committed.
 
 ### Installation & Deployment
 ```bash
@@ -103,11 +125,6 @@ This is a Kodi plugin with no build system. Development workflow:
 - `script.module.requests` version 2.22.0+
 - `script.module.beautifulsoup4` version 4.6.2+
 
-### Authentication Setup
-Users must provide PHPSESSID cookie from authenticated TALK.cz session:
-1. Via web configuration interface (preferred) - `webconfig.py` runs local HTTP server with auto-shutdown after 10 minutes
-2. Manual DevTools extraction
-
 ### Session Management
 - `auth.py` implements session caching with 1-hour TTL to reduce validation requests
 - `require_session()` is the standard entry point for authenticated operations (shows error dialog on failure)
@@ -115,33 +132,23 @@ Users must provide PHPSESSID cookie from authenticated TALK.cz session:
 - Network errors (ConnectionError) are distinguished from invalid cookies - no false "expired cookie" dialogs on network issues
 - Automatic retry on transient network failures (1 retry after 2s, 10s timeout)
 - Automatic session refresh during background monitoring
-- Thread-safe session management with proper cleanup
 - **Session ownership**: the `requests.Session` object is owned and cached by `auth.py`. Other modules (e.g. `ProgressMonitor`) must not call `.close()` on the session they receive from `get_session()` — doing so would break all subsequent auth calls in the same Kodi session.
 
 ### Important Settings
 - `preferred_stream` - HLS (Adaptive) vs MP4
 - `video_quality` - Auto, 1080p, 720p, 480p, 360p, 240p
-- `skip_yt_time` - Minutes to skip YouTube portion (default: 22)
 - `use_cache` - Enable metadata caching for performance
-
-## API Integration
-
-The plugin scrapes TALK.cz website and uses internal JSON APIs:
-- Main video listings: `/srv/videos/home`
-- Search: Various search endpoints
-- Position tracking: `/srv/log-time` for watch progress sync
-- Pagination: Different patterns for different content types
+- `showstanda_mode` - SHOWSTANDA instead of STANDASHOW everywhere (see `utils.brand_text()`)
 
 ## File Structure Notes
 
-- `resources/media/` - Custom icons and images for shows/categories
+- `resources/media/` - Icons and images
   - `fa-*.png` - Font Awesome solid icons for unified menu appearance
-  - `creator-*.jpg` - Creator profile images for cast information
+  - `creator-*.jpg` - Host photos for cast information (see `constants.PLAYLIST_EXTRAS`)
 - `resources/screenshot-*.jpg` - Plugin screenshots for Kodi addon browser
 - `resources/settings.xml` - Settings definition using Kodi 19+ format (version="1") with localization support
-- `resources/language/` - Localization files for settings (cs_cz, en_gb, en_us)
-- `dev/` - Development tools, notes, and shortcuts
-- `dev/NOTES.md` - Detailed development notes and API documentation
+- `resources/language/` - Localization files for settings (cs_cz, en_gb, en_us — all three carry the same Czech strings)
+- `dev/` - Development tools, notes, saved pages and parser tests (gitignored)
 
 ## Error Handling & Logging
 
@@ -153,32 +160,23 @@ The plugin scrapes TALK.cz website and uses internal JSON APIs:
 - No bare `except:` clauses — always catch specific exception types (e.g. `except (ValueError, IndexError):`, `except OSError:`)
 - All HTTP calls use `timeout=10` to prevent indefinite hangs on slow connections
 
-### ListItem Enhancement & Kodi API Updates
-Recent improvements to Kodi integration include:
-- Enhanced art properties (fanart, poster) for better visual presentation
-- Rich metadata (genres, studios, countries, year extraction)
-- Custom properties for advanced Kodi skins
-- Unique IDs for external tool integration
-- Cast member integration with profile images
-- Migration from deprecated API methods:
-  - `ListItem.setInfo("video", {...})` replaced with `InfoTagVideo` methods
-  - `ListItem.setProperty("StartOffset", ...)` replaced with `InfoTagVideo.setResumePoint()`
-  - `ListItem.setProperty("TotalTime", ...)` replaced with `InfoTagVideo.setResumePoint()`
+### ListItem & Kodi API
+- Art: thumb/icon/fanart from the site. No clearlogo: the plugin used to add local PNG clearlogos, removed in 2.0.0 because they no longer showed
+- Metadata via `InfoTagVideo` setters (not the deprecated `ListItem.setInfo`)
+- Unique ID `standashow` = the video's public ID
 
 ## Resource Management
 
 ### Thread Safety
 - Proper cleanup patterns implemented for all background threads
 - `xbmc.Monitor().waitForAbort()` used in all background loops for clean Kodi shutdown
-- Context manager support for `ProgressMonitor` class
 - Global singleton management with thread-safe locks
 - Timeout protection for thread joins to prevent blocking
 
 ### Memory Management
 - Auth session is owned by `auth.py`'s cache — never call `.close()` on it from other modules
-- `webconfig.py` test handler creates its own short-lived `requests.Session()` via context manager (`with requests.Session() as s:`) — this is the only place a session is explicitly closed
-- Destructor methods (`__del__`) for automatic resource cleanup
-- Cache size management and TTL-based invalidation
+- `auth.cookie_is_valid()` (the "test cookie" button and the web config page's test) creates its own short-lived session via context manager (`with new_session(cookie) as s:`) — this is the only place a session is explicitly closed
+- Cache size management and TTL-based invalidation; the cache file is versioned and older formats are dropped
 
 ### Web Configuration Server
 - `webconfig.py` provides HTTP server on configurable port (default: 47447) for PHPSESSID setup
@@ -187,33 +185,20 @@ Recent improvements to Kodi integration include:
 - Serves HTML form at `/talk` endpoint with test and save functionality
 - Enhanced socket configuration with `SO_REUSEADDR` and `SO_REUSEPORT` for port binding reliability
 
-## Cast & Creator System
+## Cast & Playlists
 
-### Cast Member Integration
-- `constants.py` defines cast members in dictionary format with optional profile images and YouTube channel URLs
-- `utils.get_creator_cast()` supports both legacy string format and new dictionary format for backward compatibility
-- Cast members appear in video information with profile pictures located in `resources/media/creator-*.jpg`
-- Context menu integration allows jumping to creator's YouTube channel when available
-
-### Image Naming Convention
-Creator profile images follow the pattern: `creator-[name-with-hyphens].jpg`
-- Examples: `creator-standa-hruska.jpg`, `creator-kicom.jpg`, `creator-leos-kysa.jpg`
-- Menu icons use Font Awesome solid style: `fa-[icon-name]-solid-full.png`
-- Images are automatically converted to full Kodi paths via `utils.get_image_path()`
-- Missing images gracefully fall back to empty string without breaking functionality
-
-### YouTube Integration
-- Live streams support both public "Čumil stream" (via YouTube plugin) and VIP stream for subscribers
-- VIP stream detection via scraping TALK.cz homepage for active stream link
-- Context menu option to open creator's YouTube channel directly from video list
-- YouTube channel URLs stored in creator definitions in `constants.py`
+- The site doesn't say who hosts a video. `constants.PLAYLIST_EXTRAS` maps known playlist slugs (`podcasty`, `techguys`, and the TALK archive shows) to a cast
+- Multi-topic news-roundup episodes (title separator normalized to `•`) get the full STANDASHOW panel; regular `podcasty` episodes only the `primary_cast`
+- Outside a playlist (latest videos, search), only roundup episodes get a cast
+- **TALK archiv** (`/talk-archiv`) has a tab bar (`main nav`) with the former TALK shows (`/moviewitches`, `/jadrna-veda`, `/design-talk`, `/za-hranici`). `scraper.parse_subcategories()` returns them only on the parent page (its tab is first and `aria-current`); `menu.list_videos()` adds them as subfolders above the videos, with the shows' original TALK icons (`show-*.jpg`, `image` in `PLAYLIST_EXTRAS`) and their own cast
+- `utils.highlight_brand()` colours "STANDASHOW" green in texts from the site (video titles and descriptions, STANDANEWS), not in `standashow.cz` or `@StandaShow`. The `showstanda_mode` setting mirrors the site's easter egg: "STANDASHOW" becomes "SHOWSTANDA" (letter case kept). `utils.brand_text()` applies only that swap, for the plugin's own already-coloured strings (menu descriptions, studio, TV show title). STANDANEWS labels are coloured only in the listing, never in `format_news_label()`, because the monitor compares those labels with the last seen one
 
 ## Localization & Settings
 
-Plugin is Czech-only (`lang="cs"`) as it targets Czech TALK.cz content exclusively.
+Plugin is Czech-only (`lang="cs"`) as it targets Czech content exclusively.
 
 ### Settings System
 - Uses Kodi 19+ settings format (`<settings version="1">`)
 - Localized strings in `resources/language/resource.language.*/strings.po`
-- Settings organized into categories: Základní (Basic), Pokročilé (Advanced), Přehrávání (Playback)
+- Settings organized into categories: Přihlášení (Login), Přehrávání (Playback), Pokročilé (Advanced)
 - Full description support with `help` attribute for detailed explanations
