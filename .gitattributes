@@ -1,0 +1,5 @@
+# Not part of the release zip
+.gitattributes export-ignore
+.github export-ignore
+.gitignore export-ignore
+CLAUDE.md export-ignore

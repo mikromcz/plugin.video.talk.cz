@@ -1,0 +1,46 @@
+name: Release
+
+# Publishing a release builds the zip, attaches it and updates mikrom's Kodi repository.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      ADDON: ${{ github.event.repository.name }}
+      TAG: ${{ github.event.release.tag_name }}
+      PRERELEASE: ${{ github.event.release.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check that the tag matches addon.xml
+        run: |
+          version=$(python3 -c "import xml.etree.ElementTree as ET; print(ET.parse('addon.xml').getroot().get('version'))")
+          if [ "$PRERELEASE" != "true" ] && [ "$TAG" != "v$version" ]; then
+            echo "::error::Tag is $TAG, but addon.xml has version $version"
+            exit 1
+          fi
+
+      # Files left out of the zip are marked export-ignore in .gitattributes
+      - name: Build and attach the zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip="$ADDON-${TAG#v}.zip"
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "$zip"; then
+            echo "$zip is already attached, keeping it."
+          else
+            git archive --prefix="$ADDON/" --output="$zip" HEAD
+            gh release upload "$TAG" "$zip"
+          fi
+
+      - name: Update the Kodi repository
+        if: ${{ !github.event.release.prerelease }}
+        env:
+          GH_TOKEN: ${{ secrets.KODI_REPO_TOKEN }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY_OWNER/repository.mikrom/actions/workflows/update.yml/dispatches" -f ref=main
