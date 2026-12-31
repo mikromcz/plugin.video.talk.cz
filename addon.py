@@ -7,6 +7,7 @@ from resources.lib.auth import test_session
 from resources.lib.cache import clear_cache
 from resources.lib.constants import _ADDON, _HANDLE
 from resources.lib.menu import list_menu, list_videos, list_playlists, list_recommended
+from resources.lib.scraper import is_safe_path, is_video_id
 from resources.lib.search import search
 from resources.lib.standanews import list_standanews, show_post
 from resources.lib.utils import log, get_ip
@@ -69,7 +70,7 @@ def router(paramstring):
         # Paginated video listing ('/videa', '/podcasty', next pages...)
         if action == 'listing':
             path = params.get('path', '')
-            if not path.startswith('/'):
+            if not is_safe_path(path):
                 log(f"Invalid listing path: {path}", xbmc.LOGERROR)
                 _end_failed_directory()
                 return
@@ -78,8 +79,8 @@ def router(paramstring):
 
         if action == 'play':
             video_id = params.get('video_id')
-            if not video_id:
-                log("Missing video_id parameter", xbmc.LOGERROR)
+            if not is_video_id(video_id):
+                log("Missing or invalid video_id parameter", xbmc.LOGERROR)
                 xbmcplugin.setResolvedUrl(_HANDLE, False, xbmcgui.ListItem())
                 return
 
@@ -94,15 +95,15 @@ def router(paramstring):
 
         if action in _VIDEO_ACTIONS:
             video_id = params.get('video_id')
-            if not video_id:
-                log("Missing video_id parameter", xbmc.LOGERROR)
+            if not is_video_id(video_id):
+                log("Missing or invalid video_id parameter", xbmc.LOGERROR)
                 return
             _VIDEO_ACTIONS[action](video_id)
             return
 
         if action == 'standanews_post':
             path = params.get('path', '')
-            if not path.startswith('/standanews/'):
+            if not path.startswith('/standanews/') or not is_safe_path(path):
                 log(f"Invalid STANDANEWS path: {path}", xbmc.LOGERROR)
                 return
             show_post(path, params.get('title', ''), params.get('text', ''))

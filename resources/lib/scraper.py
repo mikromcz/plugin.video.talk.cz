@@ -17,7 +17,7 @@ JSON snippets when requested via AJAX - see parse_ajax_snippets().
 """
 
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 from bs4 import BeautifulSoup
 from bs4.element import Tag
 
@@ -44,8 +44,32 @@ def _soup(html):
 
 
 def absolute_url(url):
-    """Turn a site-relative URL ('/uploads/...') into an absolute one."""
-    return urljoin(BASE_URL + '/', url) if url else ''
+    """
+    Turn an image URL from the site ('/uploads/...') into an absolute one.
+    Anything but https (smb://, http://...) becomes '', Kodi would open it.
+    """
+    absolute = urljoin(BASE_URL + '/', url) if url else ''
+    return absolute if absolute.startswith('https://') else ''
+
+
+def is_video_id(text):
+    """True for a public video ID ('xFrBWp6BK')."""
+    return bool(re.fullmatch(r'[A-Za-z0-9]+', text or ''))
+
+
+def is_safe_path(path):
+    """
+    True for a site path that only reads. Paths come from plugin:// URLs, which
+    anyone can put into a .strm file or a playlist; of the site's signals
+    (?do=...) only the pagination is let through, not e.g. ?do=logout.
+
+    Parameter names must be plain, because PHP reads variants such as ' do' or
+    'do[]' as 'do' too.
+    """
+    if not path.startswith('/'):
+        return False
+    return all(re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', name) and (name != 'do' or value == 'loadMore')
+               for name, value in parse_qsl(urlsplit(path).query, keep_blank_values=True))
 
 
 def site_path(url):
@@ -395,6 +419,12 @@ def parse_video_page(html):
         'position': _int_attr('data-server-position'),
         'progress_path': site_path(frame.get('data-progress-url', '')) if frame else '',
     }
+
+
+def is_embed_url(url):
+    """True for the address of the Bunny Stream player, the only one the site uses."""
+    parts = urlsplit(url)
+    return parts.scheme == 'https' and parts.netloc == 'player.mediadelivery.net'
 
 
 def parse_embed_playlist(html):

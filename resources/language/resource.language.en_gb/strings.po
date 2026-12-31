@@ -176,12 +176,12 @@ msgstr "Povolit detailní logování"
 
 # Help texts
 msgctxt "#30110"
-msgid "Starts a local web server that helps you easily enter the PHPSESSID cookie. The server automatically shuts down after 10 minutes."
-msgstr "Spustí lokální webový server, který vám pomůže snadno zadat PHPSESSID cookie. Server se automaticky vypne po 10 minutách."
+msgid "Starts a local web server that helps you easily enter the PHPSESSID cookie. The server shuts down once the cookie is saved, or after 10 minutes."
+msgstr "Spustí lokální webový server, který vám pomůže snadno zadat PHPSESSID cookie. Server se vypne po uložení cookie, nejpozději po 10 minutách."
 
 msgctxt "#30111"
-msgid "Displays the IP address and port where the configuration server is running. Open this address in your browser."
-msgstr "Zobrazí IP adresu a port, na kterém běží konfigurační server. Otevřete tuto adresu ve vašem prohlížeči."
+msgid "Displays the address of the configuration page and the access code. Open the address in your browser and enter the code."
+msgstr "Zobrazí adresu konfigurační stránky a přístupový kód. Otevřete adresu ve vašem prohlížeči a zadejte kód."
 
 msgctxt "#30112"
 msgid "Enter the PHPSESSID cookie from your logged-in session on standashow.cz:[CR]1. Log in to standashow.cz in your browser[CR]2. Open DevTools (F12) → Application/Storage → Cookies tab[CR]3. Find the PHPSESSID cookie and copy its value here"

@@ -28,9 +28,10 @@ Doplněk používá session cookie (PHPSESSID) z přihlášeného prohlížeče.
 
 Přidal jsem proto ulehčení ve formě zadání přes prohlížeč. V praxi to funguje takto:
 
-1. V nastavení doplňku povolíte konfigurační stránku a zavřete nastavení kliknutím na tlačítko OK.
-2. Na počítači navštívíte `http://<ipaddress>:<port>/talk`, kde `<ipaddress>` je IP adresa zařízení na kterém běží Kodi a `<port>` je port zadaný v nastavení (výchozí je `47447`).<br>Takže např. `192.168.1.103:47447/talk`.
-3. **Konfigurační server se automaticky vypne po 10 minutách** a zároveň se vypne nastavení "Povolit konfigurační stránku" - dostanete o tom upozornění.
+1. V nastavení doplňku povolíte konfigurační stránku a kliknete na **Zjistit adresu konfigurační stránky**. Kodi zobrazí adresu a jednorázový přístupový kód. Pak nastavení zavřete tlačítkem OK.
+2. Na počítači navštívíte `http://<ipaddress>:<port>/talk`, kde `<ipaddress>` je IP adresa zařízení na kterém běží Kodi a `<port>` je port zadaný v nastavení (výchozí je `47447`).<br>Takže např. `192.168.1.103:47447/talk`. Musí to být IP adresa, název zařízení (`http://libreelec:47447/talk`) stránka odmítne.<br>
+Stránka si řekne o přístupový kód z Kodi.
+3. **Konfigurační server se vypne po uložení cookie, nejpozději po 10 minutách,** a zároveň se vypne nastavení "Povolit konfigurační stránku" - dostanete o tom upozornění.
 4. Měla by se načíst stránka s detailními instrukcemi jak dál,
 
     > *1. Klikněte na tlačítko "Otevřít STANDASHOW přihlášení" níže*<br>
@@ -40,16 +41,13 @@ Přidal jsem proto ulehčení ve formě zadání přes prohlížeč. V praxi to 
     > *5. V levém panelu rozbalte "Cookies"*<br>
     > *6. Najděte "PHPSESSID" a zkopírujte jeho hodnotu*<br>
     > *7. Vraťte se na tuto stránku a vložte hodnotu níže*<br>
-    > *8. Klikněte na tlačítko "Uložit".*<br>
-    > *9. Pro otestování klikněte na tlačítko "Test".*<br>
-    > *10. Pokud byl test úspěšný, můžete zavřít okno - konfigurační stránka se automaticky vypne po 10 minutách.*
+    > *8. Pro ověření klikněte na tlačítko "Test".*<br>
+    > *9. Pokud je cookie platné, klikněte na tlačítko "Uložit". Konfigurační stránka se tím sama vypne a okno můžete zavřít.*
 
     1. Obsahuje tlačítko pro otevření přihlašovací stránky STANDASHOW,
     2. kde se přihlásíte přes e-mail/heslo či Patreon,
-    3. zkopírujete session cookie, vložíte do políčka a kliknete uložit,
-    4. a to je vše.
-    5. Můžete udělat test přihlášení.
-    6. **Server se automaticky vypne po 10 minutách, takže nemusíte na vypnutí myslet.**
+    3. zkopírujete session cookie, vložíte do políčka, můžete udělat test přihlášení
+    4. a kliknete uložit. To je vše, **server se vypne sám.**
 
 ### Nastavení přes doplněk
 
@@ -57,6 +55,11 @@ Přidal jsem proto ulehčení ve formě zadání přes prohlížeč. V praxi to 
 2. Přejděte do Nástrojů pro vývojáře stiskem F12.
 3. Najděte hodnotu cookie PHPSESSID a zadejte ji do doplňku<br>
 4. Otestujte funkčnost tlačítkem **Test přihlášení**
+
+### Kde je cookie uložená
+
+> [!WARNING]
+> Kodi ukládá nastavení doplňků nešifrovaně. PHPSESSID je čitelně v souboru `userdata/addon_data/plugin.video.talk.cz/settings.xml` a kdo ho získá, může se na STANDASHOW.cz vydávat za vás. Složku `userdata` proto nesdílejte v síti bez hesla (např. přes Sambu) a neposílejte nikomu její zálohu. Přečíst ho mohou i ostatní doplňky v Kodi.
 
 ### Screenshot PHPSESSID
 
@@ -66,7 +69,7 @@ Přidal jsem proto ulehčení ve formě zadání přes prohlížeč. V praxi to 
 
 * **Funkce**
     * **Přihlášení přes PHPSESSID** (cookie vykopírované z prohlížeče) - buď ručně, nebo přes webový konfigurační server
-    * **Automatický konfigurační server** - webové rozhraní pro jednoduché zadání PHPSESSID s automatickým vypnutím po 10 minutách
+    * **Automatický konfigurační server** - webové rozhraní pro jednoduché zadání PHPSESSID chráněné jednorázovým kódem, s automatickým vypnutím po uložení nebo po 10 minutách
     * **Session management** - cache s 1hodinovou platností, automatický retry při dočasném výpadku sítě
     * **Kešování popisů epizod a datumů** - menší zátěž pro server, značné zrychlení doplňku
     * **Výběr streamu a kvality** - HLS (adaptivní, nebo pevná kvalita) i MP4 v rozlišení 240p až 1080p

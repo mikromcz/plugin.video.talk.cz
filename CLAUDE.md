@@ -24,7 +24,7 @@ In December 2026 the site was rebuilt as https://www.standashow.cz and the plugi
 - `resources/lib/standanews.py` - STANDANEWS section (news, announced streams, blog)
 - `resources/lib/monitor.py` - Background STANDANEWS monitor
 - `resources/lib/cache.py` - Cache of video descriptions/dates, keyed by video ID
-- `resources/lib/webconfig.py` - Web server for easier PHPSESSID configuration (auto-shutdown after 10 minutes)
+- `resources/lib/webconfig.py` - Web server for easier PHPSESSID configuration (one-time access code, stops after saving or 10 minutes)
 - `resources/lib/utils.py` - Logging, plugin URLs, image paths, cast lookup, `set_episode_info()` (video metadata shared by listings and the player), brand colouring
 
 ### The standashow.cz site
@@ -87,6 +87,11 @@ Main categories defined in `constants.MENU_CATEGORIES`:
 - All menu listing functions follow the same pattern: `require_session()` + fetch + parse + addDirectoryItem + endOfDirectory
 - **Critical**: `xbmcplugin.endOfDirectory(_HANDLE, succeeded=False)` must be called on every early-return error path inside listing functions, or Kodi will show a permanent busy spinner. This includes both explicit `return` statements and `except` handlers.
 
+### Untrusted Input
+- Paths and video IDs from `plugin://` URLs go through `scraper.is_safe_path()` (only the `do=loadMore` signal) and `scraper.is_video_id()` in the router
+- The player address must pass `scraper.is_embed_url()`, image URLs must be https (`scraper.absolute_url()`)
+- Requests to Bunny use `hlsproxy.cdn_session()` (`trust_env = False`), and the HLS proxy serves only the played video's directory
+
 ## Development Commands
 
 This is a Kodi plugin with no build system. Development workflow:
@@ -103,6 +108,17 @@ python dev/test_parser.py
 ```
 
 `dev/` is gitignored: the saved pages contain the user's session-specific data (signed URLs, personal RSS token), so neither they nor the test script are committed.
+
+### Test Builds
+After every finished round of changes to the addon, make an installable zip in `dist/` (gitignored):
+1. Raise the last part of the version in `addon.xml` (2.0.1 → 2.0.2) and add a dated `<news>` entry in Czech
+2. Build from the working copy, uncommitted changes included, with the same `export-ignore` rules as the release workflow (Git Bash; uses a temporary index, the real one stays untouched):
+```bash
+V=$(sed -n 's/.*<addon id=.* version="\([^"]*\)".*/\1/p' addon.xml); mkdir -p dist
+export GIT_INDEX_FILE=.git/index-dist; git read-tree HEAD && git add -A && T=$(git write-tree)
+rm -f .git/index-dist; unset GIT_INDEX_FILE
+git -c core.autocrlf=false archive --format=zip --prefix=plugin.video.talk.cz/ --output="dist/plugin.video.talk.cz-$V.zip" "$T"
+```
 
 ### Installation & Deployment
 ```bash
@@ -157,6 +173,7 @@ python dev/test_parser.py
 - Czech user notifications, English developer logs
 - `utils.log()` provides automatic function name detection and traceback support
 - Error notifications avoid interrupting video playback
+- `utils.log()` masks stream tokens and YouTube IDs (`mask_secrets()`); log exceptions from CDN requests only by type name, their text holds the signed URL
 - No bare `except:` clauses — always catch specific exception types (e.g. `except (ValueError, IndexError):`, `except OSError:`)
 - All HTTP calls use `timeout=10` to prevent indefinite hangs on slow connections
 
@@ -180,8 +197,9 @@ python dev/test_parser.py
 
 ### Web Configuration Server
 - `webconfig.py` provides HTTP server on configurable port (default: 47447) for PHPSESSID setup
-- Server includes auto-shutdown after 10 minutes to prevent resource waste
-- Automatic setting disable when timeout occurs with user notification
+- It is reachable by the whole network: every request needs the one-time code shown in Kodi by the "Zjistit adresu" button (`?code=` for the page, `X-Config-Code` header for POSTs; shared across invocations via a Window(10000) property), `Host` must be an IP address, POSTs need `application/json` and no foreign `Origin`. Never put the saved cookie into the page
+- Stops after a cookie is saved, when the toggle is saved as off and the settings dialog is closed (Kodi saves only after closing it; the toggle may be switched on and off without ever being saved as on), or after 10 minutes
+- The setting is disabled (with a notification) after a save or the timeout
 - Serves HTML form at `/talk` endpoint with test and save functionality
 - Enhanced socket configuration with `SO_REUSEADDR` and `SO_REUSEPORT` for port binding reliability
 

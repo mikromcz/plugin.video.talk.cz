@@ -5,6 +5,17 @@ from urllib.parse import urlencode
 import xbmc
 from .constants import _URL, _ADDON, ADDON_ID, PLAYLIST_EXTRAS
 
+# Parts of URLs that give access to a video: Bunny's signed tokens and IDs of
+# YouTube streams (the VIP stream is unlisted). People post their logs publicly.
+_SECRETS_RE = re.compile(
+    r'(token=|youtu\.be/|youtube\.com/(?:live|embed)/|youtube\.com/watch\?(?:[^\s\'"]*&)?v='
+    r'|plugin\.video\.youtube/play/\?video_id=)[^&/?\s\'"<>)]+', re.IGNORECASE)
+
+def mask_secrets(text):
+    """Replace stream tokens and YouTube video IDs in a text with '***'."""
+
+    return _SECRETS_RE.sub(r'\1***', text)
+
 def log(msg, level=xbmc.LOGDEBUG):
     """
     Log message to Kodi log file with proper formatting and debug control.
@@ -34,7 +45,7 @@ def log(msg, level=xbmc.LOGDEBUG):
             if exc_type:
                 formatted_msg += f"\nTraceback:\n{''.join(traceback.format_exception(exc_type, exc_value, exc_tb))}"
 
-        xbmc.log(formatted_msg, level)
+        xbmc.log(mask_secrets(formatted_msg), level)
 
 def get_url(**kwargs):
     """
@@ -198,7 +209,7 @@ def get_ip():
     try:
         import xbmcgui
         import socket
-        from .webconfig import start_server_thread
+        from .webconfig import start_server_thread, wait_for_access_code
         port = int(_ADDON.getSetting('config_port'))
 
         # This button is only enabled while the toggle is on, so pressing it is
@@ -206,6 +217,10 @@ def get_ip():
         # toggle is not saved until the settings dialog closes, so the startup
         # check in addon.py still sees it as off for this invocation.
         start_server_thread(force=True)
+        code = wait_for_access_code()
+        if not code:
+            xbmcgui.Dialog().ok('Chyba', f'Konfigurační stránku se nepodařilo spustit. Port {port} možná používá jiný program, změňte ho v nastavení (Pokročilé).')
+            return
 
         # Get all IP addresses
         ips = []
@@ -244,6 +259,7 @@ def get_ip():
         message = 'Konfigurační stránka je dostupná na adresách:\n\n'
         for ip in ips:
             message += f'http://{ip}:{port}/talk\n'
+        message += f'\nPřístupový kód: [B]{code}[/B]\n\nNež cookie na stránce uložíte, zavřete nastavení tlačítkem OK.'
 
         xbmcgui.Dialog().ok('IP Adresy', message)
 

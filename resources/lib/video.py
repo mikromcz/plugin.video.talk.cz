@@ -9,8 +9,8 @@ import xbmcgui
 import xbmcplugin
 from .auth import AJAX_HEADERS, get_session, require_session, fetch_page
 from .constants import _HANDLE, _ADDON, BASE_URL, YT_CHANNEL_ID
-from .hlsproxy import start_proxy
-from .scraper import (parse_video_page, parse_embed_playlist, parse_hls_resolutions,
+from .hlsproxy import cdn_session, start_proxy
+from .scraper import (is_embed_url, parse_video_page, parse_embed_playlist, parse_hls_resolutions,
                       parse_live_stream, youtube_video_id)
 from .utils import get_url, log, get_image_path, format_time, brand_text, set_episode_info
 
@@ -70,8 +70,8 @@ def _working_heights(base_url, heights):
 
     def _ok(height):
         try:
-            response = requests.get(f'{base_url}{height}p/video.m3u8', timeout=10)
-            return response.status_code == 200
+            with cdn_session() as session:
+                return session.get(f'{base_url}{height}p/video.m3u8', timeout=10).status_code == 200
         except requests.exceptions.RequestException:
             return False
 
@@ -99,7 +99,12 @@ def resolve_stream(embed_url, requested_quality, prefer_hls):
         wasn't found
     """
 
-    embed = requests.get(embed_url, headers={'Referer': BASE_URL + '/'}, timeout=10)
+    if not is_embed_url(embed_url):
+        log("Unexpected player address on video page", xbmc.LOGERROR)
+        return None
+
+    with cdn_session() as session:
+        embed = session.get(embed_url, headers={'Referer': BASE_URL + '/'}, timeout=10)
     if embed.status_code != 200:
         log(f"Failed to fetch player embed: {embed.status_code}", xbmc.LOGERROR)
         return None
@@ -113,11 +118,12 @@ def resolve_stream(embed_url, requested_quality, prefer_hls):
     base_url = master_url[:-len('playlist.m3u8')]
     available = []
     try:
-        master = requests.get(master_url, timeout=10)
+        with cdn_session() as session:
+            master = session.get(master_url, timeout=10)
         if master.status_code == 200:
             available = parse_hls_resolutions(master.text)
     except requests.exceptions.RequestException as e:
-        log(f"Failed to read HLS playlist: {str(e)}", xbmc.LOGWARNING)
+        log(f"Failed to read HLS playlist: {type(e).__name__}", xbmc.LOGWARNING)
 
     if not available:
         log("No resolution info, falling back to adaptive HLS", xbmc.LOGWARNING)
@@ -218,7 +224,7 @@ def play_video(video_id, requested_quality=None, start_time=None):
         xbmcplugin.setResolvedUrl(_HANDLE, True, listitem=play_item)
 
     except Exception as e:
-        log(f"Error during video playback setup: {str(e)}", xbmc.LOGERROR)
+        log(f"Error during video playback setup: {type(e).__name__}", xbmc.LOGERROR)
         xbmcgui.Dialog().notification('Chyba', 'Chyba při spuštění videa', xbmcgui.NOTIFICATION_ERROR)
         xbmcplugin.setResolvedUrl(_HANDLE, False, xbmcgui.ListItem())
 

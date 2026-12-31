@@ -33,3 +33,6 @@ Desktop.ini
 
 ### development ###
 dev/
+
+# Test builds
+dist/

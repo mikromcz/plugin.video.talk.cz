@@ -23,7 +23,7 @@ import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import requests
 import xbmc
@@ -46,6 +46,17 @@ _START_TIMEOUT = 60
 _SEGMENT_RE = re.compile(r'/(\d+)p/([^/?]+\.ts)$')
 
 
+def cdn_session():
+    """
+    requests.Session for the CDN and the player page. It ignores the
+    environment: .netrc (requests before 2.32.4 can leak its passwords to
+    a crafted URL, CVE-2024-47081) and proxy variables.
+    """
+    session = requests.Session()
+    session.trust_env = False
+    return session
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
@@ -55,6 +66,9 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         proxy = self.server.proxy
         path = self.path
+        if not proxy.allows(path):
+            self.send_error(403)
+            return
         headers = {}
         if 'Range' in self.headers:
             headers['Range'] = self.headers['Range']
@@ -92,10 +106,13 @@ class HlsProxy:
         origin (str): CDN origin, e.g. 'https://vz-b7aa7676-501.b-cdn.net'
         heights (list): Working qualities, highest first, for segment fallback
         broken (list): Qualities to leave out of the master playlist
+        directory (str): Signed path of the video's directory (ends with '/'),
+            the only one that is served
     """
 
-    def __init__(self, origin, heights, broken):
+    def __init__(self, origin, heights, broken, directory):
         self.origin = origin
+        self.directory = unquote(directory)
         self.heights = list(heights)
         self.broken = list(broken)
         self._local = threading.local()
@@ -104,11 +121,21 @@ class HlsProxy:
         self.server.proxy = self
         self.base = f'http://127.0.0.1:{self.server.server_address[1]}'
 
+    def allows(self, path):
+        """
+        True for a path inside the video's directory. Without the leading '/'
+        the path would extend the origin into another host ('@example.com/').
+        Compared decoded, the player may encode the path differently.
+        """
+        decoded = unquote(urlsplit(path).path)
+        return (path.startswith('/') and decoded.startswith(self.directory)
+                and '..' not in decoded.split('/'))
+
     def _session(self):
         """requests.Session per handler thread (keep-alive to the CDN)"""
         session = getattr(self._local, 'session', None)
         if session is None:
-            session = self._local.session = requests.Session()
+            session = self._local.session = cdn_session()
         return session
 
     def fetch(self, path, headers):
@@ -232,8 +259,10 @@ def start_proxy(url, heights, broken):
     """
     parts = urlsplit(url)
     origin = f'{parts.scheme}://{parts.netloc}'
+    # '/<token>/<guid>/playlist.m3u8' or '/<token>/<guid>/720p/video.m3u8'
+    directory = re.sub(r'(?:\d+p/)?[^/]+$', '', parts.path)
     try:
-        proxy = HlsProxy(origin, heights, broken)
+        proxy = HlsProxy(origin, heights, broken, directory)
         proxy.start()
     except OSError as e:
         log(f"HLS proxy failed to start, playing directly: {str(e)}", xbmc.LOGWARNING)

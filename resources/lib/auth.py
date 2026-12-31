@@ -46,7 +46,7 @@ def new_session(session_cookie):
 
     session = requests.Session()
     session.headers['User-Agent'] = _USER_AGENT
-    session.cookies.set('PHPSESSID', session_cookie, domain=SITE_DOMAIN)
+    session.cookies.set('PHPSESSID', session_cookie, domain=SITE_DOMAIN, secure=True)
     session.cookies.set('_nss', '1', domain=SITE_DOMAIN)
     return session
 
@@ -90,7 +90,7 @@ def remember_rotated_cookie(session, html):
     # Keep exactly one PHPSESSID in the jar so requests can't send a stale one
     for cookie in [c for c in session.cookies if c.name == 'PHPSESSID']:
         session.cookies.clear(cookie.domain, cookie.path, cookie.name)
-    session.cookies.set('PHPSESSID', new_value, domain=SITE_DOMAIN)
+    session.cookies.set('PHPSESSID', new_value, domain=SITE_DOMAIN, secure=True)
 
     _ADDON.setSetting('session_cookie', new_value)
     if _session_cache['session'] is session:
